@@ -16,9 +16,10 @@ import {
   getEffectiveDiamondPrice,
   resetMemoryInventory,
 } from '../server/services/inventory.mjs'
+import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
 
-// Ensure clean seed inventory before pricing tests run
-resetMemoryInventory(true)
+// Ensure clean test mock inventory before pricing tests run
+resetMemoryInventory(TEST_MOCK_DIAMONDS)
 
 import {
   handleCreateQuote,

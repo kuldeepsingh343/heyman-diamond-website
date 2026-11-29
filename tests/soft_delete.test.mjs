@@ -12,6 +12,10 @@ import {
   getInventoryItemBySku,
   resetMemoryInventory,
 } from '../server/services/inventory.mjs'
+import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
+
+// Initialize test mock inventory once for soft delete lifecycle tests
+resetMemoryInventory(TEST_MOCK_DIAMONDS)
 
 function createMockRes() {
   const res = {
@@ -161,6 +165,6 @@ test('Soft Delete — Admin listing and Restoration', async () => {
 
   // Reset status back to published for clean test state isolation
   restoredItem.status = 'published'
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
 })
 

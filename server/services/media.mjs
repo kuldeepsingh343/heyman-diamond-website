@@ -33,30 +33,7 @@ export const EXT_TO_MIME = {
 }
 
 // In-memory fallback media store for development and testing
-let memoryMediaStore = [
-  {
-    id: 'media-seed-1001-1',
-    diamond_id: 'HMD-LG-1001',
-    type: 'image',
-    storage_path: 'diamonds/HMD-LG-1001/seed-photo-1.jpg',
-    public_url: 'https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?auto=format&fit=crop&w=800&q=85',
-    sort_order: 0,
-    is_primary: true,
-    alt_text: 'Round 1.52ct E VVS2 Ideal Cut Diamond',
-    created_at: new Date().toISOString(),
-  },
-  {
-    id: 'media-seed-1001-2',
-    diamond_id: 'HMD-LG-1001',
-    type: 'video',
-    storage_path: 'diamonds/HMD-LG-1001/seed-video-1.mp4',
-    public_url: 'https://assets.mixkit.co/videos/preview/mixkit-diamond-rotating-on-a-black-background-41584-large.mp4',
-    sort_order: 1,
-    is_primary: false,
-    alt_text: '360 degree video of rotating Round diamond',
-    created_at: new Date().toISOString(),
-  },
-]
+let memoryMediaStore = []
 
 export function getMemoryMediaStore() {
   return memoryMediaStore

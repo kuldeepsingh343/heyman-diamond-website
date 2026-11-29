@@ -10,7 +10,9 @@ import {
 import {
   handleGetAdminDiamonds,
   handleUpdateAdminDiamond,
+  resetMemoryInventory,
 } from '../server/services/inventory.mjs';
+import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs';
 import { computeDiscount } from '../server/services/pricing.mjs';
 
 function createMockRes() {
@@ -83,6 +85,7 @@ describe('Discount Row Independence & Actions Single Line Verification', () => {
   });
 
   it('handleGetAdminDiamonds endpoint guarantees all items have non-empty, unique IDs', async () => {
+    resetMemoryInventory(TEST_MOCK_DIAMONDS);
     const req = { headers: {} };
     let responseStatus = 0;
     let responseData = null;
@@ -108,8 +111,9 @@ describe('Discount Row Independence & Actions Single Line Verification', () => {
   });
 
   it('handleUpdateAdminDiamond updates ONLY the target diamond and does not bleed discounts into others', async () => {
-    const targetId = 'seed-hmd-lg-1002';
-    const otherId = 'seed-hmd-lg-1003';
+    resetMemoryInventory(TEST_MOCK_DIAMONDS);
+    const targetId = 'test-hmd-lg-1002';
+    const otherId = 'test-hmd-lg-1003';
 
     // Mock request updating only targetId with 15% discount
     const req = createMockReq({}, {

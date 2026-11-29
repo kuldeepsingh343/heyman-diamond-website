@@ -15,6 +15,7 @@ import {
   handleGetCatalog,
   resetMemoryInventory,
 } from '../server/services/inventory.mjs'
+import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
 import { handleRefreshToken } from '../server/services/auth.mjs'
 
 test('Inventory Service — CSV and TSV Parsing', () => {
@@ -319,7 +320,7 @@ test('Auth Service — handleRefreshToken validates refresh token', async () => 
 })
 
 test('Inventory Catalog — handleGetCatalog returns full inventory without truncation when unpaginated, and handles Matched Pairs', async () => {
-  resetMemoryInventory()
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   // Query without page/perPage params (e.g. /api/inventory)
   const fullUrl = new URL('http://localhost:3000/api/inventory')
   let fullStatusCode = null

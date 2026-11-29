@@ -19,6 +19,7 @@ import {
   getInventoryItemBySku,
   resetMemoryInventory,
 } from '../server/services/inventory.mjs'
+import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
 
 function createMockRes() {
   const res = {
@@ -176,7 +177,7 @@ test('Exact Cents Engine — Discount % preserved & Disc $ recalculated on list 
 })
 
 test('Role Enforcement — Only super_admin and admin may call bulk price, discount, delete, unlock, and undo endpoints', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     const endpoints = [
       { fn: handleBulkPreviewAdminDiamonds, body: { action: 'bulk_price_update', target: 'customer', operation: 'increase_percent', value: 10, selection: { mode: 'filter', filter: {} } } },
@@ -215,12 +216,12 @@ test('Role Enforcement — Only super_admin and admin may call bulk price, disco
     )
     assert.strictEqual(opsHideRes.statusCode, 200)
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Atomic Bulk Update, Validation Rollback, Warning Below Dealer Price, Typed Delete, and Optimistic Undo', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // 1. Test Case (c): Failed validation changes NOTHING across all selected rows
     const badRes = createMockRes()
@@ -339,12 +340,12 @@ test('Atomic Bulk Update, Validation Rollback, Warning Below Dealer Price, Typed
     assert.strictEqual(delOkRes.json.deleted, 1)
     assert.strictEqual(getInventoryItemBySku('HMD-LG-1002'), null, 'Item must be permanently deleted from memory')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Pagination and Flomiz Sync Lock Protection (locked prices preserved, specs update, missing marked hidden)', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // 1. Pagination test
     const p1 = createMockRes()
@@ -470,12 +471,12 @@ test('Pagination and Flomiz Sync Lock Protection (locked prices preserved, specs
     assert.strictEqual(missing2.status, 'hidden', 'Missing/sold Flomiz stone must be hidden even if statusLocked')
     assert.ok(!missing2.deletedAt, 'Missing Flomiz stone must NOT be soft-deleted')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Flomiz Sync Safety Valve — Empty Snapshot Aborts & Changes Nothing', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // Initial sync
     const initRes = createMockRes()
@@ -501,12 +502,12 @@ test('Flomiz Sync Safety Valve — Empty Snapshot Aborts & Changes Nothing', asy
     const stone = getInventoryItemBySku('SAFE-1')
     assert.strictEqual(stone.status, 'pending_review')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Flomiz Sync Safety Valve — >10% Missing Stones Aborts & Requires Admin Confirmation', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // Seed 10 active Flomiz stones
     const items = Array.from({ length: 10 }, (_, i) => ({
@@ -554,12 +555,12 @@ test('Flomiz Sync Safety Valve — >10% Missing Stones Aborts & Requires Admin C
     assert.strictEqual(getInventoryItemBySku('VALVE-9').status, 'hidden')
     assert.strictEqual(getInventoryItemBySku('VALVE-10').status, 'hidden')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Flomiz Sync vs Discount Constraints — Price Drop Below Discount Clears Discount Safely', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // 1. Initial sync with $1,000 customer price
     const initRes = createMockRes()
@@ -621,12 +622,12 @@ test('Flomiz Sync vs Discount Constraints — Price Drop Below Discount Clears D
     assert.strictEqual(updated.customerDiscountPrice, null, 'Stale discount price must be cleared')
     assert.strictEqual(updated.customerDiscountPercent, null, 'Stale discount percent must be cleared')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Optimistic Concurrency Control — Apply carries preview snapshot and rejects stale or missing expected_updated_at with 409', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // 1. Run preview on HMD-LG-1002
     const prevRes = createMockRes()
@@ -688,12 +689,12 @@ test('Optimistic Concurrency Control — Apply carries preview snapshot and reje
     assert.strictEqual(staleApplyRes.json.dataChanged, true)
     assert.match(staleApplyRes.json.error, /Data changed since preview/)
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Sync and Discounts — Keeping % and recomputing Disc $ consistently on unlocked price changes', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // 1. Initial sync: list $1,000 Customer, $800 Dealer
     const initRes = createMockRes()
@@ -764,12 +765,12 @@ test('Sync and Discounts — Keeping % and recomputing Disc $ consistently on un
     assert.strictEqual(downItem.customerDiscountPrice, 680, 'Discount $ must be recomputed (800 * 0.85 = 680)')
     assert.ok(downItem.customerDiscountPrice < downItem.customerPrice, 'Constraint: discount < price')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Single Row Save — Row Save sets price_locked / status_locked and surfaces priceLocked flag', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     const item = getInventoryItemBySku('HMD-LG-1002')
     assert.strictEqual(item.priceLocked, false)
@@ -825,12 +826,12 @@ test('Single Row Save — Row Save sets price_locked / status_locked and surface
     assert.strictEqual(unlockedItem.priceLocked, false)
     assert.strictEqual(unlockedItem.statusLocked, false)
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Sync Safety Valve Roles — Only super_admin and admin can confirm high removal override (403 for others)', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     const items = Array.from({ length: 10 }, (_, i) => ({
       sku: `ROLE-VALVE-${i + 1}`,
@@ -885,12 +886,12 @@ test('Sync Safety Valve Roles — Only super_admin and admin can confirm high re
     assert.strictEqual(adminRes.statusCode, 200)
     assert.strictEqual(adminRes.json.soldOrMissingHiddenCount, 2)
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Inventory Status Lifecycle — Storefront visibility, Row Hide/Publish, Bulk Hide/Show, and Flomiz Sync', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // 1. Initial inventory has published stones
     const initialItem = getInventoryItemBySku('HMD-LG-1001')
@@ -966,12 +967,12 @@ test('Inventory Status Lifecycle — Storefront visibility, Row Hide/Publish, Bu
     assert.strictEqual(getInventoryItemBySku('HMD-LG-1001').status, 'published')
     assert.strictEqual(getInventoryItemBySku('HMD-LG-1002').status, 'published')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
 test('Large Payload Handling — Bulk delete with 1000 items (>100KB) succeeds without payload truncation or missing selection', async () => {
-  resetMemoryInventory(true)
+  resetMemoryInventory(TEST_MOCK_DIAMONDS)
   try {
     // Generate 1000 inventory items
     const largeBatch = Array.from({ length: 1000 }, (_, i) => ({
@@ -1017,7 +1018,7 @@ test('Large Payload Handling — Bulk delete with 1000 items (>100KB) succeeds w
     assert.strictEqual(getInventoryItemBySku('BULK-LG-1'), null, 'Diamond must be permanently purged from memory')
     assert.strictEqual(getInventoryItemBySku('BULK-LG-1000'), null, 'Diamond must be permanently purged from memory')
   } finally {
-    resetMemoryInventory(true)
+    resetMemoryInventory(TEST_MOCK_DIAMONDS)
   }
 })
 
