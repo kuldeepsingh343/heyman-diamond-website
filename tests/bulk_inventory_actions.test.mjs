@@ -337,7 +337,7 @@ test('Atomic Bulk Update, Validation Rollback, Warning Below Dealer Price, Typed
     )
     assert.strictEqual(delOkRes.statusCode, 200)
     assert.strictEqual(delOkRes.json.deleted, 1)
-    assert.ok(getInventoryItemBySku('HMD-LG-1002').deletedAt)
+    assert.strictEqual(getInventoryItemBySku('HMD-LG-1002'), null, 'Item must be permanently deleted from memory')
   } finally {
     resetMemoryInventory(true)
   }
@@ -1014,8 +1014,8 @@ test('Large Payload Handling — Bulk delete with 1000 items (>100KB) succeeds w
     )
     assert.strictEqual(deleteRes.statusCode, 200)
     assert.strictEqual(deleteRes.json.deleted, 1000)
-    assert.strictEqual(getInventoryItemBySku('BULK-LG-1').status, 'hidden')
-    assert.strictEqual(getInventoryItemBySku('BULK-LG-1000').status, 'hidden')
+    assert.strictEqual(getInventoryItemBySku('BULK-LG-1'), null, 'Diamond must be permanently purged from memory')
+    assert.strictEqual(getInventoryItemBySku('BULK-LG-1000'), null, 'Diamond must be permanently purged from memory')
   } finally {
     resetMemoryInventory(true)
   }

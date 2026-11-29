@@ -266,6 +266,7 @@ export function computeBulkInventoryPlan(diamonds, payload) {
     'bulk_price_update',
     'bulk_discount_update',
     'bulk_status_update',
+    'bulk_delete',
     'bulk_soft_delete',
     'bulk_unlock',
   ]
@@ -457,8 +458,8 @@ export function computeBulkInventoryPlan(diamonds, payload) {
       }
     } else if (action === 'bulk_status_update') {
       newStatus = operation
-    } else if (action === 'bulk_soft_delete') {
-      newStatus = 'hidden'
+    } else if (action === 'bulk_delete' || action === 'bulk_soft_delete') {
+      newStatus = 'deleted'
     } else if (action === 'bulk_unlock') {
       if (!d.price_locked && !d.priceLocked && !d.status_locked && !d.statusLocked) {
         skipped.push({ id, sku, reason: 'Row is not locked.' })

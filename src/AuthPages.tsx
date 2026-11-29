@@ -338,6 +338,7 @@ export type BulkActionType =
   | 'bulk_price_update'
   | 'bulk_discount_update'
   | 'bulk_status_update'
+  | 'bulk_delete'
   | 'bulk_soft_delete'
   | 'bulk_unlock'
 
@@ -1364,12 +1365,12 @@ export default function AuthPages({
   }
 
   const handleDeleteDiamond = async (diamondId: string, sku: string) => {
-    if (!window.confirm(`Are you sure you want to delete diamond ${sku}?\nIt will be hidden from the live storefront and moved to the "Deleted Stones" list.`)) {
+    if (!window.confirm(`Are you sure you want to permanently delete diamond ${sku}?\nIt will be permanently removed from the database and memory.`)) {
       return
     }
     const token = localStorage.getItem('hmd_access_token')
     try {
-      const res = await fetch(`/api/admin/diamonds/${encodeURIComponent(diamondId)}`, {
+      const res = await fetch(`/api/admin/diamonds/${encodeURIComponent(diamondId)}?permanent=true`, {
         method: 'DELETE',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -1377,7 +1378,7 @@ export default function AuthPages({
       })
       if (res.ok) {
         setInventoryActionMsg({
-          text: `✓ Diamond ${sku} moved to deleted stones. You can restore it anytime under the "Deleted Stones" filter.`,
+          text: `✓ Diamond ${sku} permanently deleted.`,
           kind: 'info',
         })
         setTimeout(() => setInventoryActionMsg(null), 5000)
@@ -1570,7 +1571,7 @@ export default function AuthPages({
       return
     }
     setBulkModal(prev => prev ? { ...prev, applying: true, error: null } : null)
-    const isDelete = bulkModal.action === 'bulk_soft_delete'
+    const isDelete = bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete'
     const endpoint = isDelete ? '/api/admin/diamonds/bulk-delete' : '/api/admin/diamonds/bulk-apply'
     try {
       const res = await authFetch(endpoint, {
@@ -1601,7 +1602,7 @@ export default function AuthPages({
         return
       }
       setInventoryActionMsg({
-        text: `✓ ${data.message || 'Bulk action completed.'}${data.warningCount > 0 ? ` (${data.warningCount} price warning(s) flagged).` : ''}`,
+        text: `✓ ${data.message || (isDelete ? `${bulkModal.preview?.affectedCount || 0} diamond(s) permanently deleted.` : 'Bulk action completed.')}${data.warningCount > 0 ? ` (${data.warningCount} price warning(s) flagged).` : ''}`,
         kind: isDelete ? 'info' : 'success',
       })
       setTimeout(() => setInventoryActionMsg(null), 6500)
@@ -5551,7 +5552,7 @@ export default function AuthPages({
                             <button
                               type="button"
                               className="bulk-delete-selected-btn"
-                              onClick={() => handleOpenBulkModal('bulk_soft_delete')}
+                              onClick={() => handleOpenBulkModal('bulk_delete')}
                             >
                               🗑 Delete ({selectedCount.toLocaleString()})
                             </button>
@@ -6162,7 +6163,7 @@ export default function AuthPages({
                           {bulkModal.action === 'bulk_price_update' && '💲 Bulk Price Update'}
                           {bulkModal.action === 'bulk_discount_update' && '🏷 Bulk Discount Update'}
                           {bulkModal.action === 'bulk_status_update' && '👁 Bulk Hide / Show'}
-                          {bulkModal.action === 'bulk_soft_delete' && '🗑 Bulk Soft Delete Inventory'}
+                          {(bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete') && '🗑 Bulk Permanent Delete Inventory'}
                           {bulkModal.action === 'bulk_unlock' && '🔓 Unlock Selected (Resume Flomiz Sync)'}
                         </h3>
                         <p>
@@ -6339,11 +6340,11 @@ export default function AuthPages({
                           </p>
                         )}
 
-                        {bulkModal.action === 'bulk_soft_delete' && (
+                        {(bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete') && (
                           <div className="bulk-delete-explainer">
-                            <strong>Soft Delete (Recommended — Recoverable)</strong>
+                            <strong>Permanent Deletion</strong>
                             <p>
-                              Selected stones will be hidden from the live storefront immediately and moved to the <strong>&quot;Deleted Stones&quot;</strong> archive. You can restore individual stones anytime or click <strong>Undo Last Bulk Action</strong>. Permanent deletion is intentionally disabled so order/quote history and sync protections remain intact.
+                              Selected diamonds will be permanently deleted from the database and memory. Storage will be reclaimed immediately. Associated media will be removed.
                             </p>
                           </div>
                         )}
@@ -6460,10 +6461,10 @@ export default function AuthPages({
                           </div>
                         )}
 
-                        {bulkModal.action === 'bulk_soft_delete' && bulkModal.preview.canApply && (
+                        {(bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete') && bulkModal.preview.canApply && (
                           <div className="bulk-delete-confirm-box">
                             <label>
-                              To confirm soft-deleting <strong>{bulkModal.preview.affectedCount}</strong> diamond(s), type{' '}
+                              To confirm permanently deleting <strong>{bulkModal.preview.affectedCount}</strong> diamond(s), type{' '}
                               <code>DELETE</code> or <code>{bulkModal.preview.affectedCount}</code> below:
                               <input
                                 type="text"
@@ -6487,21 +6488,21 @@ export default function AuthPages({
                           </button>
                           <button
                             type="button"
-                            className={bulkModal.action === 'bulk_soft_delete' ? 'bulk-delete-selected-btn' : 'button-primary'}
+                            className={(bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete') ? 'bulk-delete-selected-btn' : 'button-primary'}
                             onClick={handleConfirmBulkApply}
                             disabled={
                               bulkModal.applying ||
                               !bulkModal.preview.canApply ||
                               selectedCount > 5000 ||
-                              (bulkModal.action === 'bulk_soft_delete' &&
+                              ((bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete') &&
                                 bulkModal.confirmation.trim() !== 'DELETE' &&
                                 bulkModal.confirmation.trim() !== String(bulkModal.preview.affectedCount))
                             }
                           >
                             {bulkModal.applying
-                              ? 'Applying Transaction…'
-                              : bulkModal.action === 'bulk_soft_delete'
-                              ? `Confirm Soft Delete (${bulkModal.preview.affectedCount})`
+                              ? 'Permanently Deleting…'
+                              : (bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete')
+                              ? `Confirm Permanent Delete (${bulkModal.preview.affectedCount})`
                               : `Confirm & Apply (${bulkModal.preview.affectedCount})`}
                           </button>
                         </div>

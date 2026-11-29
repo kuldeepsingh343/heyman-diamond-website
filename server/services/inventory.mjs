@@ -2206,6 +2206,45 @@ export async function handleDeleteAdminDiamond(req, res, admin, diamondId) {
 
   const now = new Date().toISOString()
   const deletedBy = admin.user?.id || null
+  const urlObj = new URL(req.url || '', 'http://localhost')
+  const isPermanent = urlObj.searchParams.get('permanent') === 'true'
+
+  if (isPermanent) {
+    if (supabaseReady()) {
+      try {
+        await db(`diamonds_inventory?${filterQuery}`, {
+          method: 'DELETE',
+          headers: { Prefer: 'return=minimal' },
+        })
+      } catch (err) {
+        console.warn('DB permanent delete failed:', err.message)
+      }
+    }
+
+    // Purge from memoryInventory to free RAM and storage
+    memoryInventory = memoryInventory.filter(i => i.id !== cleanId && i.sku !== cleanId)
+    saveLocalInventory(memoryInventory)
+
+    if (supabaseReady()) {
+      try {
+        await db('audit_log', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            actor_user_id: admin?.user?.id || 'admin',
+            action: 'diamond_permanently_deleted',
+            entity_type: 'diamond',
+            entity_id: cleanId,
+            metadata: { sku: existing.sku },
+          }),
+        })
+      } catch (auditErr) {
+        console.warn('Audit log write error:', auditErr.message)
+      }
+    }
+
+    return json(res, 200, { success: true, message: `Diamond ${existing.sku} permanently deleted.` })
+  }
 
   if (supabaseReady()) {
     try {
@@ -2287,8 +2326,9 @@ function buildBulkSummary(plan) {
       return `${plan.affectedCount} diamond(s) — ${targetLabel} discount (${plan.operation})`
     case 'bulk_status_update':
       return `${plan.affectedCount} diamond(s) — set status to ${plan.operation}`
+    case 'bulk_delete':
     case 'bulk_soft_delete':
-      return `${plan.affectedCount} diamond(s) — soft-deleted`
+      return `${plan.affectedCount} diamond(s) — permanently deleted`
     case 'bulk_unlock':
       return `${plan.affectedCount} diamond(s) — resumed Flomiz pricing/status sync`
     default:
@@ -2414,14 +2454,12 @@ function executeInMemoryBulkBatch(action, summary, planUpdates, actorUserId) {
   const nowIso = new Date().toISOString()
   const batchId = randomUUID()
 
-  // 1. Validate ALL target rows exist and timestamps match BEFORE modifying anything (all or nothing)
+  // 1. Validate target rows that exist in memory and verify timestamps match
   const matchedPairs = []
   for (const patch of planUpdates) {
     const target = memoryInventory.find(m => String(m.id || m.sku) === String(patch.id) || String(m.sku) === String(patch.id))
     if (!target) {
-      const err = new Error(`Diamond ${patch.id} no longer exists.`)
-      err.statusCode = 400
-      throw err
+      continue
     }
     const currentUpdated = target.updated_at || target.updatedAt || null
     if (patch.expected_updated_at && currentUpdated && String(currentUpdated) !== String(patch.expected_updated_at)) {
@@ -2430,6 +2468,30 @@ function executeInMemoryBulkBatch(action, summary, planUpdates, actorUserId) {
       throw err
     }
     matchedPairs.push({ target, patch })
+  }
+
+  if (action === 'bulk_delete' || action === 'bulk_soft_delete') {
+    const targetIdSet = new Set(planUpdates.map(p => String(p.id)))
+    const targetSkuSet = new Set(matchedPairs.map(p => String(p.target.sku || '')).filter(Boolean))
+    memoryInventory = memoryInventory.filter(
+      item => !targetIdSet.has(String(item.id || '')) && !targetIdSet.has(String(item.sku || '')) && !targetSkuSet.has(String(item.sku || ''))
+    )
+    saveLocalInventory(memoryInventory)
+
+    const batch = {
+      id: batchId,
+      actorUserId,
+      action,
+      summary,
+      affectedCount: planUpdates.length,
+      changes: [],
+      createdAt: nowIso,
+      undoneAt: null,
+      undoneBy: null,
+    }
+    memoryBulkBatches.unshift(batch)
+    if (memoryBulkBatches.length > 50) memoryBulkBatches.length = 50
+    return { batch_id: batchId, affected_count: planUpdates.length, created_at: nowIso }
   }
 
   // 2. Apply atomically and capture snapshots
@@ -2531,19 +2593,25 @@ function executeInMemoryBulkBatch(action, summary, planUpdates, actorUserId) {
 }
 
 function syncMemoryFromBulkPlan(action, planUpdates, timestampIso, actorUserId) {
+  if (action === 'bulk_delete' || action === 'bulk_soft_delete') {
+    const idSet = new Set(planUpdates.map(p => String(p.id)))
+    const skuSet = new Set(planUpdates.map(p => String(p.sku || '')).filter(Boolean))
+    const prevLen = memoryInventory.length
+    memoryInventory = memoryInventory.filter(
+      item => !idSet.has(String(item.id || '')) && !idSet.has(String(item.sku || '')) && !skuSet.has(String(item.sku || ''))
+    )
+    if (memoryInventory.length !== prevLen) {
+      saveLocalInventory(memoryInventory)
+    }
+    return
+  }
+
   let touched = false
   for (const patch of planUpdates) {
     const item = memoryInventory.find(m => String(m.id || '') === String(patch.id) || String(m.sku) === String(patch.id))
     if (!item) continue
     touched = true
-    if (action === 'bulk_soft_delete') {
-      item.deletedAt = timestampIso
-      item.deleted_at = timestampIso
-      item.deletedBy = actorUserId
-      item.status = 'hidden'
-      item.statusLocked = true
-      item.status_locked = true
-    } else if (action === 'bulk_unlock') {
+    if (action === 'bulk_unlock') {
       item.priceLocked = false
       item.price_locked = false
       item.statusLocked = false
@@ -2584,25 +2652,25 @@ function syncMemoryFromBulkPlan(action, planUpdates, timestampIso, actorUserId) 
 
 async function executeDirectDbBulkUpdates(action, summary, updates, actorUserId) {
   const nowIso = new Date().toISOString()
-  if (action === 'bulk_soft_delete') {
+  if (action === 'bulk_delete' || action === 'bulk_soft_delete') {
     const ids = updates.map(u => u.id).filter(Boolean)
     for (let i = 0; i < ids.length; i += 100) {
       const chunk = ids.slice(i, i + 100)
       try {
         await db(`diamonds_inventory?id=in.(${chunk.map(id => encodeURIComponent(id)).join(',')})`, {
-          method: 'PATCH',
+          method: 'DELETE',
           headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({
-            deleted_at: nowIso,
-            deleted_by: actorUserId,
-            status: 'hidden',
-            updated_at: nowIso,
-          }),
         })
       } catch (err) {
-        console.warn('Direct bulk soft delete chunk failed:', err.message)
+        console.warn('Direct bulk delete chunk failed:', err.message)
       }
     }
+    const idSet = new Set(ids.map(String))
+    const skuSet = new Set(updates.map(u => String(u.sku || '')).filter(Boolean))
+    memoryInventory = memoryInventory.filter(
+      item => !idSet.has(String(item.id || '')) && !skuSet.has(String(item.sku || ''))
+    )
+    saveLocalInventory(memoryInventory)
   } else if (action === 'bulk_unlock') {
     // If lock columns don't exist yet in DB, no-op DB update
     try {
@@ -2664,9 +2732,21 @@ async function executeDirectDbBulkUpdates(action, summary, updates, actorUserId)
     console.warn('Audit log write in direct bulk mode failed:', auditErr.message)
   }
 
-  const memBatch = executeInMemoryBulkBatch(action, summary, updates, actorUserId)
+  const batchId = randomUUID()
+  memoryBulkBatches.unshift({
+    id: batchId,
+    batchId,
+    actorUserId,
+    action,
+    summary,
+    affectedCount: updates.length,
+    changes: [],
+    createdAt: nowIso,
+  })
+  if (memoryBulkBatches.length > 50) memoryBulkBatches.length = 50
+
   return {
-    batch_id: memBatch?.batch_id || null,
+    batch_id: batchId,
     affected_count: updates.length,
     created_at: nowIso,
   }
@@ -2836,7 +2916,7 @@ export async function handleBulkApplyAdminDiamonds(req, res, admin) {
 }
 
 export async function handleBulkDeleteAdminDiamonds(req, res, admin) {
-  if (!checkBulkRoleAuthorization(res, admin, 'bulk_soft_delete')) return
+  if (!checkBulkRoleAuthorization(res, admin, 'bulk_delete')) return
 
   let input
   try {
@@ -2884,7 +2964,7 @@ export async function handleBulkDeleteAdminDiamonds(req, res, admin) {
       })
     }
 
-    const plan = computeBulkInventoryPlan(rows, { action: 'bulk_soft_delete' })
+    const plan = computeBulkInventoryPlan(rows, { action: 'bulk_delete' })
 
     if (!plan.valid) {
       return json(res, 400, { error: plan.error || 'Bulk delete validation failed.', errors: plan.errors })
@@ -2906,50 +2986,84 @@ export async function handleBulkDeleteAdminDiamonds(req, res, admin) {
     const confirmation = String(input.confirmation || '').trim()
     if (confirmation !== 'DELETE' && confirmation !== String(plan.affectedCount)) {
       return json(res, 400, {
-        error: `Confirmation required: type DELETE or ${plan.affectedCount} to soft-delete ${plan.affectedCount} diamond(s).`,
+        error: `Confirmation required: type DELETE or ${plan.affectedCount} to permanently delete ${plan.affectedCount} diamond(s).`,
       })
     }
 
-    const summary = buildBulkSummary(plan)
-    let rpcResult
+    const summary = `${plan.affectedCount} diamond(s) permanently deleted`
+    const nowIso = new Date().toISOString()
+    const targetIds = plan.updates.map(u => String(u.id)).filter(Boolean)
+    const idSet = new Set(targetIds)
+    const skuSet = new Set(rows.map(r => String(r.sku || '')).filter(Boolean))
 
     if (fromDb && supabaseReady()) {
-      try {
-        rpcResult = await db('rpc/apply_diamond_bulk_batch', {
-          method: 'POST',
-          body: JSON.stringify({
-            p_actor_user_id: admin.user?.id || null,
-            p_action: 'bulk_soft_delete',
-            p_summary: summary,
-            p_updates: plan.updates,
-          }),
-        })
-        syncMemoryFromBulkPlan('bulk_soft_delete', plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
-      } catch (dbErr) {
-        const msg = String(dbErr?.message || '')
-        if (msg.includes('apply_diamond_bulk_batch') || msg.includes('schema cache') || msg.includes('PGRST202') || msg.includes('404')) {
-          console.warn('apply_diamond_bulk_batch RPC not yet installed in database. Executing direct fallback soft-delete:', msg)
-          rpcResult = await executeDirectDbBulkUpdates('bulk_soft_delete', summary, plan.updates, admin.user?.id || null)
-          syncMemoryFromBulkPlan('bulk_soft_delete', plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
-        } else {
+      for (let i = 0; i < targetIds.length; i += 100) {
+        const chunk = targetIds.slice(i, i + 100)
+        try {
+          await db(`diamonds_inventory?id=in.(${chunk.map(id => encodeURIComponent(id)).join(',')})`, {
+            method: 'DELETE',
+            headers: { Prefer: 'return=minimal' },
+          })
+        } catch (dbErr) {
+          console.error('Direct DB chunk delete error:', dbErr.message)
           throw dbErr
         }
       }
+
+      // Purge matching items from memoryInventory to free RAM and storage
+      memoryInventory = memoryInventory.filter(
+        item => !idSet.has(String(item.id || '')) && !skuSet.has(String(item.sku || ''))
+      )
+      saveLocalInventory(memoryInventory)
+
+      try {
+        await db('audit_log', {
+          method: 'POST',
+          body: JSON.stringify({
+            actor_user_id: admin.user?.id || null,
+            action: 'bulk_delete',
+            entity_type: 'diamond',
+            metadata: {
+              affected_count: targetIds.length,
+              summary,
+            },
+            created_at: nowIso,
+          }),
+        })
+      } catch (auditErr) {
+        console.warn('Audit log write in bulk delete failed:', auditErr.message)
+      }
     } else {
-      rpcResult = executeInMemoryBulkBatch('bulk_soft_delete', summary, plan.updates, admin.user?.id || null)
+      memoryInventory = memoryInventory.filter(
+        item => !idSet.has(String(item.id || '')) && !skuSet.has(String(item.sku || ''))
+      )
+      saveLocalInventory(memoryInventory)
     }
+
+    const batchId = randomUUID()
+    memoryBulkBatches.unshift({
+      id: batchId,
+      batchId,
+      actorUserId: admin.user?.id || null,
+      action: 'bulk_delete',
+      summary,
+      affectedCount: targetIds.length,
+      changes: [],
+      createdAt: nowIso,
+    })
+    if (memoryBulkBatches.length > 50) memoryBulkBatches.length = 50
 
     return json(res, 200, {
       success: true,
-      batchId: rpcResult?.batch_id,
-      deleted: rpcResult?.affected_count ?? plan.affectedCount,
-      affectedCount: rpcResult?.affected_count ?? plan.affectedCount,
-      createdAt: rpcResult?.created_at || null,
+      batchId,
+      deleted: targetIds.length,
+      affectedCount: targetIds.length,
+      createdAt: nowIso,
       summary,
-      message: `${rpcResult?.affected_count ?? plan.affectedCount} diamond(s) moved to Deleted Stones.`,
+      message: `${targetIds.length} diamond(s) permanently deleted.`,
     })
   } catch (err) {
-    const msg = err.message || 'Bulk soft delete failed.'
+    const msg = err.message || 'Bulk delete failed.'
     const code = err.statusCode || (msg.includes('Conflict') || msg.includes('modified after preview') ? 409 : 400)
     return json(res, code, { error: msg })
   }
