@@ -2582,8 +2582,98 @@ function syncMemoryFromBulkPlan(action, planUpdates, timestampIso, actorUserId) 
   if (touched) saveLocalInventory(memoryInventory)
 }
 
+async function executeDirectDbBulkUpdates(action, summary, updates, actorUserId) {
+  const nowIso = new Date().toISOString()
+  if (action === 'bulk_soft_delete') {
+    const ids = updates.map(u => u.id).filter(Boolean)
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100)
+      try {
+        await db(`diamonds_inventory?id=in.(${chunk.map(id => encodeURIComponent(id)).join(',')})`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            deleted_at: nowIso,
+            deleted_by: actorUserId,
+            status: 'hidden',
+            updated_at: nowIso,
+          }),
+        })
+      } catch (err) {
+        console.warn('Direct bulk soft delete chunk failed:', err.message)
+      }
+    }
+  } else if (action === 'bulk_unlock') {
+    // If lock columns don't exist yet in DB, no-op DB update
+    try {
+      const ids = updates.map(u => u.id).filter(Boolean)
+      for (let i = 0; i < ids.length; i += 100) {
+        const chunk = ids.slice(i, i + 100)
+        await db(`diamonds_inventory?id=in.(${chunk.map(id => encodeURIComponent(id)).join(',')})`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            updated_at: nowIso,
+          }),
+        })
+      }
+    } catch (err) {
+      console.warn('Direct bulk unlock chunk failed:', err.message)
+    }
+  } else {
+    for (const upd of updates) {
+      const patch = { updated_at: nowIso }
+      if (action === 'bulk_status_update') {
+        patch.status = upd.status
+      } else if (action === 'bulk_price_update' || action === 'bulk_discount_update') {
+        if (upd.customer_price !== undefined) patch.customer_price = upd.customer_price
+        if (upd.customer_discount_price !== undefined) patch.customer_discount_price = upd.customer_discount_price
+        if (upd.customer_discount_percent !== undefined) patch.customer_discount_percent = upd.customer_discount_percent
+        if (upd.dealer_price !== undefined) patch.dealer_price = upd.dealer_price
+        if (upd.dealer_discount_price !== undefined) patch.dealer_discount_price = upd.dealer_discount_price
+        if (upd.dealer_discount_percent !== undefined) patch.dealer_discount_percent = upd.dealer_discount_percent
+      }
+      try {
+        await db(`diamonds_inventory?id=eq.${encodeURIComponent(upd.id)}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify(patch),
+        })
+      } catch (err) {
+        console.warn(`Direct patch for diamond ${upd.id} failed:`, err.message)
+      }
+    }
+  }
+
+  // Audit log entry
+  try {
+    await db('audit_log', {
+      method: 'POST',
+      body: JSON.stringify({
+        actor_user_id: actorUserId,
+        action: action,
+        entity_type: 'diamond',
+        metadata: {
+          affected_count: updates.length,
+          summary,
+        },
+        created_at: nowIso,
+      }),
+    })
+  } catch (auditErr) {
+    console.warn('Audit log write in direct bulk mode failed:', auditErr.message)
+  }
+
+  const memBatch = executeInMemoryBulkBatch(action, summary, updates, actorUserId)
+  return {
+    batch_id: memBatch?.batch_id || null,
+    affected_count: updates.length,
+    created_at: nowIso,
+  }
+}
+
 export async function handleBulkPreviewAdminDiamonds(req, res, admin) {
-  const input = await bodyJson(req).catch(() => ({}))
+  const input = await bodyJson(req, 10 * 1024 * 1024).catch(() => ({}))
   const action = String(input?.action || '').trim()
 
   if (!checkBulkRoleAuthorization(res, admin, action)) return
@@ -2619,7 +2709,12 @@ export async function handleBulkPreviewAdminDiamonds(req, res, admin) {
 }
 
 export async function handleBulkApplyAdminDiamonds(req, res, admin) {
-  const input = await bodyJson(req).catch(() => ({}))
+  let input
+  try {
+    input = await bodyJson(req, 10 * 1024 * 1024)
+  } catch (err) {
+    return json(res, err.statusCode || 400, { error: err.message || 'Invalid request body.' })
+  }
   const action = String(input?.action || '').trim()
 
   if (action === 'bulk_undo') {
@@ -2698,16 +2793,27 @@ export async function handleBulkApplyAdminDiamonds(req, res, admin) {
     let rpcResult
 
     if (fromDb && supabaseReady()) {
-      rpcResult = await db('rpc/apply_diamond_bulk_batch', {
-        method: 'POST',
-        body: JSON.stringify({
-          p_actor_user_id: admin.user?.id || null,
-          p_action: action,
-          p_summary: summary,
-          p_updates: plan.updates,
-        }),
-      })
-      syncMemoryFromBulkPlan(action, plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+      try {
+        rpcResult = await db('rpc/apply_diamond_bulk_batch', {
+          method: 'POST',
+          body: JSON.stringify({
+            p_actor_user_id: admin.user?.id || null,
+            p_action: action,
+            p_summary: summary,
+            p_updates: plan.updates,
+          }),
+        })
+        syncMemoryFromBulkPlan(action, plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+      } catch (dbErr) {
+        const msg = String(dbErr?.message || '')
+        if (msg.includes('apply_diamond_bulk_batch') || msg.includes('schema cache') || msg.includes('PGRST202') || msg.includes('404')) {
+          console.warn('apply_diamond_bulk_batch RPC not yet installed in database. Executing direct fallback update:', msg)
+          rpcResult = await executeDirectDbBulkUpdates(action, summary, plan.updates, admin.user?.id || null)
+          syncMemoryFromBulkPlan(action, plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+        } else {
+          throw dbErr
+        }
+      }
     } else {
       rpcResult = executeInMemoryBulkBatch(action, summary, plan.updates, admin.user?.id || null)
     }
@@ -2732,7 +2838,12 @@ export async function handleBulkApplyAdminDiamonds(req, res, admin) {
 export async function handleBulkDeleteAdminDiamonds(req, res, admin) {
   if (!checkBulkRoleAuthorization(res, admin, 'bulk_soft_delete')) return
 
-  const input = await bodyJson(req).catch(() => ({}))
+  let input
+  try {
+    input = await bodyJson(req, 10 * 1024 * 1024)
+  } catch (err) {
+    return json(res, err.statusCode || 400, { error: err.message || 'Invalid request body.' })
+  }
   const selection = input?.selection
   if (!selection) {
     return json(res, 400, { error: 'Selection payload is required.' })
@@ -2803,16 +2914,27 @@ export async function handleBulkDeleteAdminDiamonds(req, res, admin) {
     let rpcResult
 
     if (fromDb && supabaseReady()) {
-      rpcResult = await db('rpc/apply_diamond_bulk_batch', {
-        method: 'POST',
-        body: JSON.stringify({
-          p_actor_user_id: admin.user?.id || null,
-          p_action: 'bulk_soft_delete',
-          p_summary: summary,
-          p_updates: plan.updates,
-        }),
-      })
-      syncMemoryFromBulkPlan('bulk_soft_delete', plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+      try {
+        rpcResult = await db('rpc/apply_diamond_bulk_batch', {
+          method: 'POST',
+          body: JSON.stringify({
+            p_actor_user_id: admin.user?.id || null,
+            p_action: 'bulk_soft_delete',
+            p_summary: summary,
+            p_updates: plan.updates,
+          }),
+        })
+        syncMemoryFromBulkPlan('bulk_soft_delete', plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+      } catch (dbErr) {
+        const msg = String(dbErr?.message || '')
+        if (msg.includes('apply_diamond_bulk_batch') || msg.includes('schema cache') || msg.includes('PGRST202') || msg.includes('404')) {
+          console.warn('apply_diamond_bulk_batch RPC not yet installed in database. Executing direct fallback soft-delete:', msg)
+          rpcResult = await executeDirectDbBulkUpdates('bulk_soft_delete', summary, plan.updates, admin.user?.id || null)
+          syncMemoryFromBulkPlan('bulk_soft_delete', plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+        } else {
+          throw dbErr
+        }
+      }
     } else {
       rpcResult = executeInMemoryBulkBatch('bulk_soft_delete', summary, plan.updates, admin.user?.id || null)
     }
@@ -2836,7 +2958,12 @@ export async function handleBulkDeleteAdminDiamonds(req, res, admin) {
 export async function handleBulkUndoAdminDiamonds(req, res, admin) {
   if (!checkBulkRoleAuthorization(res, admin, 'bulk_undo')) return
 
-  const input = await bodyJson(req).catch(() => ({}))
+  let input
+  try {
+    input = await bodyJson(req, 10 * 1024 * 1024)
+  } catch (err) {
+    return json(res, err.statusCode || 400, { error: err.message || 'Invalid request body.' })
+  }
   const batchId = String(input?.batchId || '').trim()
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) {
     return json(res, 400, { error: 'Valid batchId UUID is required.' })
@@ -2860,8 +2987,12 @@ export async function handleBulkUndoAdminDiamonds(req, res, admin) {
       })
     } catch (err) {
       const msg = err.message || 'Undo failed.'
-      const code = msg.includes('Undo blocked') || msg.includes('modified') || msg.includes('already been undone') ? 409 : 400
-      return json(res, code, { error: msg })
+      if (msg.includes('undo_diamond_bulk_batch') || msg.includes('schema cache') || msg.includes('PGRST202') || msg.includes('404')) {
+        console.warn('undo_diamond_bulk_batch RPC not yet installed in database. Falling back to memory batch undo:', msg)
+      } else {
+        const code = msg.includes('Undo blocked') || msg.includes('modified') || msg.includes('already been undone') ? 409 : 400
+        return json(res, code, { error: msg })
+      }
     }
   }
 

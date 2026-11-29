@@ -970,6 +970,57 @@ test('Inventory Status Lifecycle — Storefront visibility, Row Hide/Publish, Bu
   }
 })
 
+test('Large Payload Handling — Bulk delete with 1000 items (>100KB) succeeds without payload truncation or missing selection', async () => {
+  resetMemoryInventory(true)
+  try {
+    // Generate 1000 inventory items
+    const largeBatch = Array.from({ length: 1000 }, (_, i) => ({
+      sku: `BULK-LG-${i + 1}`,
+      customerPrice: 500 + i,
+      dealerPrice: 400 + i,
+      productStatus: 'available',
+      availableForSale: 1,
+    }))
+    await handleSyncFlomizToStaging(createMockReq(), createMockRes(), superAdmin, {
+      items: largeBatch,
+      pageContext: { TotalPage: 1 },
+    })
+
+    // 1. Preview 1000 items
+    const previewRes = createMockRes()
+    await handleBulkPreviewAdminDiamonds(
+      createMockReq({}, {
+        action: 'bulk_soft_delete',
+        selection: { mode: 'filter', filter: { search: 'BULK-LG-', category: 'all', status: 'all' } },
+      }),
+      previewRes,
+      superAdmin
+    )
+    assert.strictEqual(previewRes.statusCode, 200)
+    assert.strictEqual(previewRes.json.affectedCount, 1000)
+    const token = previewRes.json.previewToken
+    assert.ok(token.length > 50000, 'Preview token for 1000 items should exceed 50KB')
+
+    // 2. Apply bulk soft delete carrying the >100KB payload
+    const deleteRes = createMockRes()
+    await handleBulkDeleteAdminDiamonds(
+      createMockReq({}, {
+        confirmation: 'DELETE',
+        selection: { mode: 'filter', filter: { search: 'BULK-LG-', category: 'all', status: 'all' } },
+        previewToken: token,
+      }),
+      deleteRes,
+      superAdmin
+    )
+    assert.strictEqual(deleteRes.statusCode, 200)
+    assert.strictEqual(deleteRes.json.deleted, 1000)
+    assert.strictEqual(getInventoryItemBySku('BULK-LG-1').status, 'hidden')
+    assert.strictEqual(getInventoryItemBySku('BULK-LG-1000').status, 'hidden')
+  } finally {
+    resetMemoryInventory(true)
+  }
+})
+
 test('Static Verification — SQL Migration Security & Old Batch-Delete Removal', () => {
   const root = process.cwd()
   const sql = fs.readFileSync(
