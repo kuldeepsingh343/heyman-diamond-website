@@ -725,15 +725,15 @@ export function normalizeFlomizProduct(raw) {
   let category = 'Certified Diamonds'
   if (rawCat.includes('pair') || rawName.includes('pair') || rawShape.includes('pair')) {
     category = 'Matched Pairs'
+  } else if (rawCat.includes('melee') || rawName.includes('melee')) {
+    category = 'Round Melee Diamonds'
+  } else if (rawCat.includes('loose fancy') || (!rawShape.includes('round') && (!rawLab || rawLab === 'NONE' || rawLab === 'N/A'))) {
+    category = 'Loose Fancy Diamonds'
   } else if (
     ['FANCY', 'PINK', 'YELLOW', 'BLUE', 'GREEN', 'ORANGE', 'PURPLE', 'CHAMPAGNE'].some(c => rawColor.includes(c)) ||
     !rawLab || rawLab === 'NONE' || rawLab === 'N/A' || rawCat.includes('non cert') || rawCat.includes('color') || rawCat.includes('solitaire')
   ) {
     category = 'Solitaire Non-Certified Diamonds'
-  } else if (rawCat.includes('melee') || rawName.includes('melee')) {
-    category = 'Round Melee Diamonds'
-  } else if (rawCat.includes('loose fancy') || (!rawShape.includes('round') && (!rawLab || rawLab === 'NONE'))) {
-    category = 'Loose Fancy Diamonds'
   }
 
   // Extract primary image if available

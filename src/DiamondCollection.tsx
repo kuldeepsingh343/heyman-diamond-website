@@ -389,6 +389,16 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
   // Fetch live inventory
   useEffect(() => {
     let active = true
+    setLoading(true)
+
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => {
+      try {
+        controller.abort()
+      } catch {
+        // ignore
+      }
+    }, 8000)
 
     const token = typeof window !== 'undefined' ? localStorage.getItem('hmd_access_token') : null
     const headers: Record<string, string> = { Accept: 'application/json' }
@@ -398,7 +408,7 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
       ? '/api/inventory'
       : `/api/inventory?category=${encodeURIComponent(selectedCategory)}`
 
-    fetch(url, { headers })
+    fetch(url, { headers, signal: controller.signal })
       .then(res => {
         if (!res.ok) throw new Error('Unable to load live inventory.')
         return res.json()
@@ -410,15 +420,30 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
       })
       .catch(err => {
         if (!active) return
-        console.warn('Live catalog fetch notice:', err.message)
+        if (err.name !== 'AbortError') {
+          console.warn('Live catalog fetch notice:', err.message)
+        }
         setError('Live inventory is loading. You can also contact our team directly for custom stone requests.')
       })
       .finally(() => {
+        clearTimeout(timeoutId)
         if (active) setLoading(false)
       })
 
+    // Safety timeout: ensure loading state never hangs for more than 5 seconds under any circumstance
+    const safetyTimer = setTimeout(() => {
+      if (active) setLoading(false)
+    }, 5000)
+
     return () => {
       active = false
+      clearTimeout(timeoutId)
+      clearTimeout(safetyTimer)
+      try {
+        controller.abort()
+      } catch {
+        // ignore
+      }
     }
   }, [selectedCategory, currentUser?.account_type, currentUser?.dealer_status])
 
@@ -493,8 +518,10 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
   }
 
   const handleSelectCategoryCard = (categoryKey: string) => {
-    setLoading(true)
-    setSelectedCategory(categoryKey)
+    if (categoryKey !== selectedCategory) {
+      setLoading(true)
+      setSelectedCategory(categoryKey)
+    }
     setSelectedShape('all')
     const target = document.getElementById('diamond-shape-filter-section') || document.getElementById('diamond-catalog-grid')
     if (target) {
@@ -503,8 +530,10 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
   }
 
   const handleSelectTab = (tabValue: string) => {
-    setLoading(true)
-    setSelectedCategory(tabValue)
+    if (tabValue !== selectedCategory) {
+      setLoading(true)
+      setSelectedCategory(tabValue)
+    }
     setSelectedShape('all')
   }
 
