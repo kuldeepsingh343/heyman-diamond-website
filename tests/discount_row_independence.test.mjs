@@ -242,12 +242,12 @@ describe('Discount Row Independence & Actions Single Line Verification', () => {
     // Equal heights across buttons
     assert.match(css, /\.diamond-save-btn[^{]*\{[^}]*height:\s*34px;/);
 
-    // Sticky Actions column with background and shadow
-    assert.match(css, /\.diamonds-table\s+th:nth-child\(7\)[^{]*\{[^}]*position:\s*sticky;/);
-    assert.match(css, /\.diamonds-table\s+td:nth-child\(7\)[^{]*\{[^}]*position:\s*sticky;/);
-    assert.match(css, /\.diamonds-table\s+th:nth-child\(7\)[^{]*\{[^}]*right:\s*0;/);
-    assert.match(css, /\.diamonds-table\s+td:nth-child\(7\)[^{]*\{[^}]*right:\s*0;/);
-    assert.match(css, /\.diamonds-table\s+th:nth-child\(7\)[^{]*\{[^}]*min-width:\s*360px;/);
+    // Non-overlapping Actions column: must NOT use sticky right-pinning over Dealer Price / Status
+    const actionsThMatch = css.match(/\.diamonds-table\s+th:nth-child\(7\),\s*\.diamonds-table\s+td:nth-child\(7\)\s*\{([^}]*)\}/);
+    assert.ok(actionsThMatch, 'Actions column rule must exist');
+    assert.match(actionsThMatch[1], /position:\s*static;/);
+    assert.doesNotMatch(actionsThMatch[1], /position:\s*sticky/);
+    assert.match(actionsThMatch[1], /min-width:\s*340px;/);
 
     // Status column width
     assert.match(css, /\.diamonds-table\s+th:nth-child\(6\)[^{]*\{[^}]*min-width:\s*110px;/);

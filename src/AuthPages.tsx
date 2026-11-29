@@ -277,11 +277,69 @@ export interface AdminDiamond {
   dealerDiscountPercent?: number | null
   dealerEffectivePrice?: number
   deletedAt?: string | null
+  priceLocked?: boolean
+  statusLocked?: boolean
+  updatedAt?: string | null
   status: 'published' | 'pending_review' | 'hidden'
   source?: string
   imageUrl?: string | null
   videoUrl?: string | null
 }
+
+export interface BulkPreviewRow {
+  id: string
+  sku: string
+  oldCustomerListPrice: number
+  newCustomerListPrice: number
+  oldCustomerSalePrice: number
+  newCustomerSalePrice: number
+  oldCustomerDiscountPercent?: number | null
+  newCustomerDiscountPercent?: number | null
+  oldDealerListPrice: number
+  newDealerListPrice: number
+  oldDealerSalePrice: number
+  newDealerSalePrice: number
+  oldDealerDiscountPercent?: number | null
+  newDealerDiscountPercent?: number | null
+  oldStatus: string
+  newStatus: string
+  warning?: string | null
+}
+
+export interface BulkPreviewResult {
+  valid: boolean
+  canApply: boolean
+  action: string
+  target: string
+  operation: string
+  roundToNearestDollar: boolean
+  affectedCount: number
+  skippedCount: number
+  errorCount: number
+  warningCount: number
+  previewRows: BulkPreviewRow[]
+  skipped: Array<{ id: string; sku: string; reason: string }>
+  errors: Array<{ id: string; sku: string; reason: string }>
+  warnings: Array<{ id: string; sku: string; message: string }>
+  summary: string
+  previewToken?: string
+}
+
+export interface BulkBatchSummary {
+  id: string
+  action: string
+  summary: string
+  affectedCount: number
+  undoneAt?: string | null
+  createdAt: string
+}
+
+export type BulkActionType =
+  | 'bulk_price_update'
+  | 'bulk_discount_update'
+  | 'bulk_status_update'
+  | 'bulk_soft_delete'
+  | 'bulk_unlock'
 
 export interface DiamondRowDraft {
   category?: string
@@ -562,15 +620,44 @@ export default function AuthPages({
   const [diamondFilterCategory, setDiamondFilterCategory] = useState('all')
   const [diamondFilterStatus, setDiamondFilterStatus] = useState('all')
   const [diamondSearch, setDiamondSearch] = useState('')
+  const [debouncedDiamondSearch, setDebouncedDiamondSearch] = useState('')
+  const [diamondPage, setDiamondPage] = useState(1)
+  const [diamondPerPage, setDiamondPerPage] = useState(25)
+  const [diamondTotalCount, setDiamondTotalCount] = useState(0)
+  const [diamondTotalPages, setDiamondTotalPages] = useState(1)
   const [uploadCategory, setUploadCategory] = useState('all')
   const [uploadMode, setUploadMode] = useState<'overwrite' | 'skip_duplicate'>('overwrite')
   const [syncingFlomiz, setSyncingFlomiz] = useState(false)
   const [flomizSyncMsg, setFlomizSyncMsg] = useState<{ text: string; kind: 'info' | 'error' | 'success' } | null>(null)
+  const [flomizAbortReport, setFlomizAbortReport] = useState<{
+    activeFlomizCount: number
+    missingCount: number
+    missingPercent: number
+    missingSkusPreview: string[]
+    error: string
+  } | null>(null)
   const [savedDiamondId, setSavedDiamondId] = useState<string | null>(null)
   const [inventoryActionMsg, setInventoryActionMsg] = useState<{ text: string; kind: 'info' | 'error' | 'success' } | null>(null)
   const [restoringDiamondId, setRestoringDiamondId] = useState<string | null>(null)
+  const [unlockingDiamondId, setUnlockingDiamondId] = useState<string | null>(null)
+  const [selectionMode, setSelectionMode] = useState<'ids' | 'all_matching'>('ids')
   const [selectedDiamondIds, setSelectedDiamondIds] = useState<Set<string>>(new Set())
-  const [bulkDeleting, setBulkDeleting] = useState(false)
+  const [excludedDiamondIds, setExcludedDiamondIds] = useState<Set<string>>(new Set())
+  const [lastBulkBatch, setLastBulkBatch] = useState<BulkBatchSummary | null>(null)
+  const [undoBusy, setUndoBusy] = useState(false)
+  const [bulkModal, setBulkModal] = useState<{
+    action: BulkActionType
+    step: 'configure' | 'preview'
+    target: 'customer' | 'dealer' | 'both'
+    operation: string
+    value: string
+    roundToNearestDollar: boolean
+    confirmation: string
+    preview: BulkPreviewResult | null
+    loadingPreview: boolean
+    applying: boolean
+    error: string | null
+  } | null>(null)
   const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null)
   const [flomizBaseUrlInput, setFlomizBaseUrlInput] = useState('https://diamond.flomiz.com')
   const [flomizApiKeyInput, setFlomizApiKeyInput] = useState('')
@@ -627,6 +714,7 @@ export default function AuthPages({
   const hasInventoryPerm = Boolean(
     isSuperAdmin || (isUserAdmin && (user?.permissions ? Boolean(user.permissions.can_manage_inventory) : true))
   )
+  const canBulkEditPrices = Boolean(user?.role === 'super_admin' || user?.role === 'admin')
   const hasOrdersPerm = Boolean(
     !isUserAdmin || isSuperAdmin || (user?.permissions ? Boolean(user.permissions.can_manage_orders) : true)
   )
@@ -971,17 +1059,52 @@ export default function AuthPages({
     }
   }
 
-  const fetchAdminDiamonds = useCallback(async (statusOverride?: string) => {
-    setLoadingAdminDiamonds(true)
-    const activeStatus = statusOverride !== undefined ? statusOverride : diamondFilterStatus
-    const query = activeStatus && activeStatus !== 'all' ? `?status=${encodeURIComponent(activeStatus)}` : ''
+  const fetchLatestBulkBatch = useCallback(async () => {
+    if (!canBulkEditPrices) return
     try {
-      const res = await authFetch(`/api/admin/diamonds${query}`)
+      const res = await authFetch('/api/admin/diamonds/bulk-batches')
+      if (res.ok) {
+        const data = await res.json()
+        const latest = Array.isArray(data.batches) && data.batches.length > 0 ? data.batches[0] : null
+        setLastBulkBatch(latest && !latest.undoneAt ? latest : null)
+      }
+    } catch {
+      // ignore
+    }
+  }, [canBulkEditPrices])
+
+  const fetchAdminDiamonds = useCallback(async (opts?: string | {
+    status?: string
+    category?: string
+    search?: string
+    page?: number
+    perPage?: number
+  }) => {
+    setLoadingAdminDiamonds(true)
+    const activeStatus = typeof opts === 'string'
+      ? opts
+      : (opts?.status !== undefined ? opts.status : diamondFilterStatus)
+    const activeCategory = typeof opts === 'object' && opts?.category !== undefined ? opts.category : diamondFilterCategory
+    const activeSearch = typeof opts === 'object' && opts?.search !== undefined ? opts.search : debouncedDiamondSearch
+    const activePage = typeof opts === 'object' && opts?.page !== undefined ? opts.page : diamondPage
+    const activePerPage = typeof opts === 'object' && opts?.perPage !== undefined ? opts.perPage : diamondPerPage
+
+    const params = new URLSearchParams()
+    params.set('page', String(activePage))
+    params.set('perPage', String(activePerPage))
+    if (activeStatus && activeStatus !== 'all') params.set('status', activeStatus)
+    if (activeCategory && activeCategory !== 'all') params.set('category', activeCategory)
+    if (activeSearch && activeSearch.trim()) params.set('search', activeSearch.trim())
+
+    try {
+      const res = await authFetch(`/api/admin/diamonds?${params.toString()}`)
       if (res.ok) {
         const data = await res.json()
         if (data && Array.isArray(data.items)) {
           setAdminDiamonds(sanitizeAdminDiamonds<AdminDiamond>(data.items))
-          setSelectedDiamondIds(new Set())
+          setDiamondTotalCount(typeof data.totalCount === 'number' ? data.totalCount : data.items.length)
+          setDiamondTotalPages(typeof data.totalPages === 'number' ? data.totalPages : 1)
+          if (typeof data.page === 'number') setDiamondPage(data.page)
         }
       }
     } catch (err) {
@@ -989,7 +1112,21 @@ export default function AuthPages({
     } finally {
       setLoadingAdminDiamonds(false)
     }
-  }, [diamondFilterStatus])
+  }, [diamondFilterStatus, diamondFilterCategory, debouncedDiamondSearch, diamondPage, diamondPerPage])
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedDiamondSearch(diamondSearch)
+      setDiamondPage(1)
+    }, 220)
+    return () => clearTimeout(t)
+  }, [diamondSearch])
+
+  useEffect(() => {
+    if (user && (mode === 'admin' || activeTab === 'tools') && hasInventoryPerm) {
+      fetchAdminDiamonds()
+    }
+  }, [user, mode, activeTab, hasInventoryPerm, diamondFilterStatus, diamondFilterCategory, debouncedDiamondSearch, diamondPage, diamondPerPage, fetchAdminDiamonds])
 
   // ── Staff & Operations Handlers (Super Admin) ───────────────────────────
   const fetchStaff = useCallback(async () => {
@@ -1195,7 +1332,21 @@ export default function AuthPages({
         setSavedDiamondId(diamondId)
         setTimeout(() => setSavedDiamondId(null), 2500)
         setAdminDiamonds(prev =>
-          prev.map(d => (d.id === diamondId ? { ...d, ...updates } : d))
+          prev.map(d => {
+            if (d.id !== diamondId) return d
+            const priceChanged =
+              (updates.customerPrice !== undefined && updates.customerPrice !== d.customerPrice) ||
+              (updates.dealerPrice !== undefined && updates.dealerPrice !== d.dealerPrice) ||
+              (updates.customerDiscountPrice !== undefined && updates.customerDiscountPrice !== d.customerDiscountPrice) ||
+              (updates.dealerDiscountPrice !== undefined && updates.dealerDiscountPrice !== d.dealerDiscountPrice)
+            const statusChanged = updates.status !== undefined && updates.status !== d.status
+            return {
+              ...d,
+              ...updates,
+              priceLocked: priceChanged ? true : d.priceLocked,
+              statusLocked: statusChanged ? true : d.statusLocked,
+            }
+          })
         )
         // Clear draft edits for this row on save
         setDiamondDrafts(prev => {
@@ -1241,106 +1392,292 @@ export default function AuthPages({
     }
   }
 
-  const filteredAdminDiamonds = useMemo(() => {
-    return adminDiamonds.filter((d) => {
-      if (diamondFilterCategory !== 'all' && d.category !== diamondFilterCategory) return false
-      if (diamondFilterStatus === 'deleted') {
-        if (!d.deletedAt) return false
-      } else {
-        if (d.deletedAt) return false
-        if (diamondFilterStatus !== 'all' && d.status !== diamondFilterStatus) return false
-      }
-      if (diamondSearch) {
-        const s = diamondSearch.toLowerCase()
-        return (
-          d.sku?.toLowerCase().includes(s) ||
-          d.certificateNumber?.toLowerCase().includes(s) ||
-          d.shape?.toLowerCase().includes(s) ||
-          d.category?.toLowerCase().includes(s)
-        )
-      }
-      return true
-    })
-  }, [adminDiamonds, diamondFilterCategory, diamondFilterStatus, diamondSearch])
-
-  const selectableVisibleKeys = useMemo(() => {
-    return filteredAdminDiamonds
+  const pageSelectableIds = useMemo(() => {
+    return adminDiamonds
       .filter((d) => !d.deletedAt && Boolean(String(d.id || d.sku || '').trim()))
       .map((d) => String(d.id || d.sku || '').trim())
-  }, [filteredAdminDiamonds])
+  }, [adminDiamonds])
 
-  const allVisibleSelected =
-    selectableVisibleKeys.length > 0 &&
-    selectableVisibleKeys.every((key) => selectedDiamondIds.has(key))
+  const isRowSelected = useCallback((key: string) => {
+    if (!key) return false
+    if (selectionMode === 'all_matching') {
+      return !excludedDiamondIds.has(key)
+    }
+    return selectedDiamondIds.has(key)
+  }, [selectionMode, selectedDiamondIds, excludedDiamondIds])
 
-  const someVisibleSelected = selectableVisibleKeys.some((key) => selectedDiamondIds.has(key))
+  const allPageSelected =
+    pageSelectableIds.length > 0 &&
+    pageSelectableIds.every((key) => isRowSelected(key))
+
+  const somePageSelected = pageSelectableIds.some((key) => isRowSelected(key))
+
+  const selectedCount = useMemo(() => {
+    if (selectionMode === 'all_matching') {
+      return Math.max(0, diamondTotalCount - excludedDiamondIds.size)
+    }
+    return selectedDiamondIds.size
+  }, [selectionMode, diamondTotalCount, excludedDiamondIds, selectedDiamondIds])
 
   useEffect(() => {
     if (selectAllCheckboxRef.current) {
-      selectAllCheckboxRef.current.indeterminate = someVisibleSelected && !allVisibleSelected
+      selectAllCheckboxRef.current.indeterminate = somePageSelected && !allPageSelected
     }
-  }, [someVisibleSelected, allVisibleSelected])
+  }, [somePageSelected, allPageSelected])
+
+  const clearSelection = useCallback(() => {
+    setSelectionMode('ids')
+    setSelectedDiamondIds(new Set())
+    setExcludedDiamondIds(new Set())
+  }, [])
 
   const handleToggleSelectDiamond = (key: string) => {
     if (!key) return
+    if (selectionMode === 'all_matching') {
+      setExcludedDiamondIds((prev) => {
+        const next = new Set(prev)
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
+        return next
+      })
+      return
+    }
     setSelectedDiamondIds((prev) => {
       const next = new Set(prev)
-      if (next.has(key)) {
-        next.delete(key)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const handleToggleSelectAllPage = () => {
+    if (selectionMode === 'all_matching') {
+      clearSelection()
+      return
+    }
+    setSelectedDiamondIds((prev) => {
+      const next = new Set(prev)
+      if (allPageSelected) {
+        for (const key of pageSelectableIds) next.delete(key)
       } else {
-        next.add(key)
+        for (const key of pageSelectableIds) next.add(key)
       }
       return next
     })
   }
 
-  const handleToggleSelectAllDiamonds = () => {
-    setSelectedDiamondIds((prev) => {
-      const next = new Set(prev)
-      if (allVisibleSelected) {
-        for (const key of selectableVisibleKeys) next.delete(key)
-      } else {
-        for (const key of selectableVisibleKeys) next.add(key)
+  const handleSelectAllMatchingFilter = () => {
+    setSelectionMode('all_matching')
+    setSelectedDiamondIds(new Set())
+    setExcludedDiamondIds(new Set())
+  }
+
+  const buildSelectionPayload = () => {
+    if (selectionMode === 'all_matching') {
+      return {
+        mode: 'filter' as const,
+        filter: {
+          search: debouncedDiamondSearch,
+          category: diamondFilterCategory,
+          status: diamondFilterStatus,
+        },
+        excludedIds: Array.from(excludedDiamondIds),
       }
-      return next
+    }
+    return {
+      mode: 'ids' as const,
+      ids: Array.from(selectedDiamondIds),
+    }
+  }
+
+  const handleOpenBulkModal = (action: BulkActionType) => {
+    if (selectedCount > 5000) {
+      setInventoryActionMsg({
+        text: `Action blocked: selection of ${selectedCount.toLocaleString()} diamonds exceeds the maximum allowed batch size of 5,000 rows. Please narrow your search or filters.`,
+        kind: 'error',
+      })
+      setTimeout(() => setInventoryActionMsg(null), 6500)
+      return
+    }
+    const defaultOp =
+      action === 'bulk_price_update' ? 'increase_percent' :
+      action === 'bulk_discount_update' ? 'set_percent' :
+      action === 'bulk_status_update' ? 'hidden' :
+      action
+    setBulkModal({
+      action,
+      step: action === 'bulk_soft_delete' || action === 'bulk_unlock' ? 'configure' : 'configure',
+      target: 'customer',
+      operation: defaultOp,
+      value: '',
+      roundToNearestDollar: false,
+      confirmation: '',
+      preview: null,
+      loadingPreview: false,
+      applying: false,
+      error: null,
     })
   }
 
-  const handleBatchDeleteDiamonds = async (deleteAll = false) => {
-    const idsToDelete = Array.from(selectedDiamondIds)
-    if (!deleteAll && idsToDelete.length === 0) return
-
-    const confirmText = deleteAll
-      ? '⚠️ WARNING: Are you sure you want to delete the ENTIRE active diamond inventory?\nAll active diamonds will be hidden from the live storefront and moved to the "Deleted Stones" list.'
-      : `Are you sure you want to delete ${idsToDelete.length} selected diamond(s)?\nThey will be hidden from the live storefront and moved to the "Deleted Stones" list.`
-
-    if (!window.confirm(confirmText)) return
-
-    setBulkDeleting(true)
+  const handleRunBulkPreview = async () => {
+    if (!bulkModal) return
+    if (selectedCount > 5000) {
+      setBulkModal(prev => prev ? {
+        ...prev,
+        error: `Action blocked: selection of ${selectedCount.toLocaleString()} diamonds exceeds the maximum allowed batch size of 5,000 rows. Please narrow your search or filters.`,
+      } : null)
+      return
+    }
+    setBulkModal(prev => prev ? { ...prev, loadingPreview: true, error: null } : null)
     try {
-      const res = await authFetch('/api/admin/diamonds/batch-delete', {
+      const res = await authFetch('/api/admin/diamonds/bulk-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(deleteAll ? { all: true } : { ids: idsToDelete }),
+        body: JSON.stringify({
+          action: bulkModal.action,
+          target: bulkModal.target,
+          operation: bulkModal.operation,
+          value: bulkModal.value,
+          roundToNearestDollar: bulkModal.roundToNearestDollar,
+          selection: buildSelectionPayload(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setBulkModal(prev => prev ? { ...prev, loadingPreview: false, error: data.error || 'Preview failed.' } : null)
+        return
+      }
+      setBulkModal(prev => prev ? {
+        ...prev,
+        step: 'preview',
+        preview: data as BulkPreviewResult,
+        loadingPreview: false,
+        error: null,
+      } : null)
+    } catch {
+      setBulkModal(prev => prev ? { ...prev, loadingPreview: false, error: 'Network error computing preview.' } : null)
+    }
+  }
+
+  const handleConfirmBulkApply = async () => {
+    if (!bulkModal) return
+    if (selectedCount > 5000) {
+      setBulkModal(prev => prev ? {
+        ...prev,
+        applying: false,
+        error: `Action blocked: selection of ${selectedCount.toLocaleString()} diamonds exceeds the maximum allowed batch size of 5,000 rows.`,
+      } : null)
+      return
+    }
+    setBulkModal(prev => prev ? { ...prev, applying: true, error: null } : null)
+    const isDelete = bulkModal.action === 'bulk_soft_delete'
+    const endpoint = isDelete ? '/api/admin/diamonds/bulk-delete' : '/api/admin/diamonds/bulk-apply'
+    try {
+      const res = await authFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: bulkModal.action,
+          target: bulkModal.target,
+          operation: bulkModal.operation,
+          value: bulkModal.value,
+          roundToNearestDollar: bulkModal.roundToNearestDollar,
+          confirmation: isDelete ? bulkModal.confirmation : undefined,
+          selection: buildSelectionPayload(),
+          previewToken: bulkModal.preview?.previewToken,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        const isConflict = res.status === 409 || data.dataChanged
+        setBulkModal(prev => prev ? {
+          ...prev,
+          step: isConflict ? 'configure' : prev.step,
+          applying: false,
+          error: isConflict
+            ? (data.error || 'Data changed since preview. Please generate a fresh preview before applying.')
+            : (data.error || 'Bulk operation failed.')
+        } : null)
+        return
+      }
+      setInventoryActionMsg({
+        text: `✓ ${data.message || 'Bulk action completed.'}${data.warningCount > 0 ? ` (${data.warningCount} price warning(s) flagged).` : ''}`,
+        kind: isDelete ? 'info' : 'success',
+      })
+      setTimeout(() => setInventoryActionMsg(null), 6500)
+      if (data.batchId) {
+        setLastBulkBatch({
+          id: data.batchId,
+          action: bulkModal.action,
+          summary: data.summary || data.message,
+          affectedCount: data.affectedCount ?? 0,
+          createdAt: data.createdAt || new Date().toISOString(),
+          undoneAt: null,
+        })
+      }
+      setBulkModal(null)
+      clearSelection()
+      fetchAdminDiamonds()
+    } catch {
+      setBulkModal(prev => prev ? { ...prev, applying: false, error: 'Network error applying bulk action.' } : null)
+    }
+  }
+
+  const handleUndoLastBulkBatch = async () => {
+    if (!lastBulkBatch || undoBusy) return
+    if (!window.confirm(`Undo the last bulk action?\n"${lastBulkBatch.summary}"\nThis restores exact previous values only if none of those rows changed afterwards.`)) {
+      return
+    }
+    setUndoBusy(true)
+    try {
+      const res = await authFetch('/api/admin/diamonds/bulk-undo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ batchId: lastBulkBatch.id }),
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        const deletedCount = typeof data.deleted === 'number' ? data.deleted : (deleteAll ? adminDiamonds.length : idsToDelete.length)
         setInventoryActionMsg({
-          text: `✓ ${deletedCount} diamond(s) moved to deleted stones. You can restore them anytime under the "Deleted Stones" filter.`,
-          kind: 'info',
+          text: `↩ ${data.message || `Restored ${data.restoredCount} diamond(s).`}`,
+          kind: 'success',
         })
         setTimeout(() => setInventoryActionMsg(null), 6000)
-        setSelectedDiamondIds(new Set())
+        setLastBulkBatch(null)
+        clearSelection()
         fetchAdminDiamonds()
       } else {
-        setInventoryActionMsg({ text: data.error || 'Failed to delete selected diamonds.', kind: 'error' })
+        setInventoryActionMsg({ text: data.error || 'Undo blocked.', kind: 'error' })
       }
-    } catch (err) {
-      console.warn('Batch delete diamonds failed:', err)
-      setInventoryActionMsg({ text: 'Network error deleting inventory.', kind: 'error' })
+    } catch {
+      setInventoryActionMsg({ text: 'Network error attempting undo.', kind: 'error' })
     } finally {
-      setBulkDeleting(false)
+      setUndoBusy(false)
+    }
+  }
+
+  const handleUnlockSingleDiamond = async (diamondId: string, sku: string) => {
+    setUnlockingDiamondId(diamondId)
+    try {
+      const res = await authFetch(`/api/admin/diamonds/${encodeURIComponent(diamondId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unlockPricing: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        setInventoryActionMsg({
+          text: `🔓 Resumed Flomiz pricing/status sync for ${sku}.`,
+          kind: 'success',
+        })
+        setTimeout(() => setInventoryActionMsg(null), 4500)
+        fetchAdminDiamonds()
+      } else {
+        setInventoryActionMsg({ text: data.error || 'Unable to unlock Flomiz pricing.', kind: 'error' })
+      }
+    } catch {
+      setInventoryActionMsg({ text: 'Network error resuming Flomiz pricing.', kind: 'error' })
+    } finally {
+      setUnlockingDiamondId(null)
     }
   }
 
@@ -1658,7 +1995,7 @@ export default function AuthPages({
     }
   }
 
-  const handleSyncFlomizStaging = async () => {
+  const handleSyncFlomizStaging = async (options?: { confirm_high_removal?: boolean }) => {
     setSyncingFlomiz(true)
     setFlomizSyncMsg({ text: 'Syncing diamonds from Flomiz API to Staging…', kind: 'info' })
     const token = localStorage.getItem('hmd_access_token')
@@ -1669,13 +2006,26 @@ export default function AuthPages({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
+        body: options ? JSON.stringify(options) : undefined,
       })
       const data = await res.json()
       if (res.ok) {
         setFlomizSyncMsg({ text: data.message || 'Successfully fetched diamonds to Staging.', kind: 'success' })
+        setFlomizAbortReport(null)
         fetchAdminDiamonds()
       } else {
-        setFlomizSyncMsg({ text: data.error || 'Flomiz sync failed.', kind: 'error' })
+        if (data.aborted && data.requiresConfirmation) {
+          setFlomizAbortReport({
+            activeFlomizCount: data.activeFlomizCount ?? 0,
+            missingCount: data.missingCount ?? 0,
+            missingPercent: data.missingPercent ?? 0,
+            missingSkusPreview: data.missingSkusPreview ?? [],
+            error: data.error || 'Flomiz sync aborted by safety valve.',
+          })
+          setFlomizSyncMsg({ text: data.error || 'Flomiz sync aborted by safety valve.', kind: 'error' })
+        } else {
+          setFlomizSyncMsg({ text: data.error || 'Flomiz sync failed.', kind: 'error' })
+        }
       }
     } catch (err) {
       setFlomizSyncMsg({ text: err instanceof Error ? err.message : 'Sync request failed.', kind: 'error' })
@@ -2314,16 +2664,7 @@ export default function AuthPages({
     let ignore = false
     const token = localStorage.getItem('hmd_access_token')
     if (user && (mode === 'admin' || isUserAdmin)) {
-      fetch('/api/admin/diamonds', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-        .then(res => res.json())
-        .then(data => {
-          if (!ignore && data?.items && Array.isArray(data.items)) {
-            setAdminDiamonds(sanitizeAdminDiamonds<AdminDiamond>(data.items))
-          }
-        })
-        .catch(() => {})
+      fetchLatestBulkBatch()
 
       fetch('/api/admin/dealer-applications', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -2368,7 +2709,18 @@ export default function AuthPages({
     return () => {
       ignore = true
     }
-  }, [user, mode, isUserAdmin, isSuperAdmin])
+  }, [user, mode, isUserAdmin, isSuperAdmin, fetchLatestBulkBatch])
+
+  useEffect(() => {
+    if (!bulkModal) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !bulkModal.applying) {
+        setBulkModal(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [bulkModal])
 
   // Redirect non-staff users away from admin mode
   useEffect(() => {
@@ -4909,7 +5261,7 @@ export default function AuthPages({
                         <button
                           type="button"
                           className="sync-api-btn"
-                          onClick={handleSyncFlomizStaging}
+                          onClick={() => handleSyncFlomizStaging()}
                           disabled={syncingFlomiz}
                         >
                           {syncingFlomiz ? 'Fetching from Flomiz API…' : '🔄 Sync from Flomiz API to Staging'}
@@ -4918,6 +5270,44 @@ export default function AuthPages({
                           <p className={`auth-status auth-status--${flomizSyncMsg.kind}`} style={{ marginTop: '10px' }}>
                             {flomizSyncMsg.text}
                           </p>
+                        )}
+                        {flomizAbortReport && (
+                          <div className="bulk-alert-box bulk-alert-box--error" style={{ marginTop: '12px', textAlign: 'left' }}>
+                            <strong>⚠️ Flomiz Sync Aborted by Safety Valve:</strong>
+                            <p style={{ margin: '6px 0' }}>{flomizAbortReport.error}</p>
+                            {flomizAbortReport.missingSkusPreview?.length > 0 && (
+                              <p style={{ margin: '4px 0', fontSize: '12px' }}>
+                                <strong>Missing SKUs sample:</strong> {flomizAbortReport.missingSkusPreview.join(', ')}
+                                {flomizAbortReport.missingCount > 20 ? '…' : ''}
+                              </p>
+                            )}
+                            {canBulkEditPrices ? (
+                              <div style={{ marginTop: '10px', display: 'flex', gap: '8px' }}>
+                                <button
+                                  type="button"
+                                  className="bulk-delete-selected-btn"
+                                  style={{ padding: '6px 12px', fontSize: '12px' }}
+                                  onClick={() => handleSyncFlomizStaging({ confirm_high_removal: true })}
+                                  disabled={syncingFlomiz}
+                                >
+                                  {syncingFlomiz ? 'Overriding Sync…' : `Confirm & Hide ${flomizAbortReport.missingCount} Missing Stones`}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button-secondary"
+                                  style={{ padding: '6px 12px', fontSize: '12px' }}
+                                  onClick={() => setFlomizAbortReport(null)}
+                                  disabled={syncingFlomiz}
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            ) : (
+                              <p style={{ color: '#b91c1c', fontSize: '12px', marginTop: '6px' }}>
+                                Super Admin or Admin authorization required to override this removal threshold.
+                              </p>
+                            )}
+                          </div>
                         )}
                       </div>
                     )}
@@ -4957,6 +5347,11 @@ export default function AuthPages({
                         <option value="overwrite">Overwrite Inventory</option>
                         <option value="skip_duplicate">Skip Duplicate</option>
                       </select>
+                      {uploadMode === 'overwrite' && (
+                        <div className="upload-overwrite-warning" role="alert">
+                          ⚠️ <strong>Warning:</strong> Overwrite mode deletes all active diamonds (in the selected target category) before importing. This <strong>wipes manual price changes &amp; locks</strong> and <strong>un-hides hidden stones</strong>. Use &quot;Skip Duplicate&quot; to preserve existing manual edits.
+                        </div>
+                      )}
                     </div>
 
                     <div className="upload-dropzone">
@@ -5001,25 +5396,25 @@ export default function AuthPages({
                     </div>
 
                     <div className="diamonds-header-actions">
+                      {lastBulkBatch && !lastBulkBatch.undoneAt && canBulkEditPrices && (
+                        <button
+                          type="button"
+                          className="bulk-undo-btn"
+                          onClick={handleUndoLastBulkBatch}
+                          disabled={undoBusy || loadingAdminDiamonds}
+                          title={`Undo: ${lastBulkBatch.summary}`}
+                        >
+                          {undoBusy ? 'Undoing…' : '↩ Undo Last Bulk Action'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="sync-api-btn"
                         onClick={() => fetchAdminDiamonds()}
-                        disabled={loadingAdminDiamonds || bulkDeleting}
+                        disabled={loadingAdminDiamonds}
                       >
                         {loadingAdminDiamonds ? 'Refreshing…' : '🔄 Refresh List'}
                       </button>
-                      {diamondFilterStatus !== 'deleted' && adminDiamonds.some((d) => !d.deletedAt) && (
-                        <button
-                          type="button"
-                          className="bulk-delete-all-btn"
-                          onClick={() => handleBatchDeleteDiamonds(true)}
-                          disabled={bulkDeleting || loadingAdminDiamonds}
-                          title="Soft-delete all active diamonds in inventory"
-                        >
-                          {bulkDeleting ? 'Deleting…' : '🗑 Delete Entire Inventory'}
-                        </button>
-                      )}
                     </div>
                   </div>
 
@@ -5028,7 +5423,7 @@ export default function AuthPages({
                     <div className="diamonds-staging-alert">
                       <div className="staging-alert-text">
                         <strong>
-                          ⏳ {adminDiamonds.filter((d) => d.status === 'pending_review').length} Diamonds Awaiting Review (Staged)
+                          ⏳ {adminDiamonds.filter((d) => d.status === 'pending_review').length} Diamonds Awaiting Review (Staged) on This Page
                         </strong>
                         <p>
                           Fetched via API. Review their category, Customer Price, and Dealer Price below before publishing to the live website.
@@ -5052,14 +5447,22 @@ export default function AuthPages({
                       type="text"
                       className="diamonds-search-input"
                       placeholder="🔍 Search SKU, Cert #, Shape, or Category…"
+                      aria-label="Search diamonds by SKU, Certificate Number, Shape, or Category"
                       value={diamondSearch}
-                      onChange={(e) => setDiamondSearch(e.target.value)}
+                      onChange={(e) => {
+                        setDiamondSearch(e.target.value)
+                        clearSelection()
+                      }}
                     />
 
                     <select
                       className="diamonds-filter-select"
                       value={diamondFilterCategory}
-                      onChange={(e) => setDiamondFilterCategory(e.target.value)}
+                      onChange={(e) => {
+                        setDiamondFilterCategory(e.target.value)
+                        setDiamondPage(1)
+                        clearSelection()
+                      }}
                       aria-label="Filter diamonds by category"
                     >
                       <option value="all">All Categories</option>
@@ -5076,7 +5479,8 @@ export default function AuthPages({
                       onChange={(e) => {
                         const newStatus = e.target.value
                         setDiamondFilterStatus(newStatus)
-                        fetchAdminDiamonds(newStatus)
+                        setDiamondPage(1)
+                        clearSelection()
                       }}
                       aria-label="Filter diamonds by status"
                     >
@@ -5086,32 +5490,114 @@ export default function AuthPages({
                       <option value="hidden">Hidden</option>
                       <option value="deleted">Deleted Stones</option>
                     </select>
+
+                    <select
+                      className="diamonds-filter-select diamonds-perpage-select"
+                      value={diamondPerPage}
+                      onChange={(e) => {
+                        setDiamondPerPage(Number(e.target.value) || 25)
+                        setDiamondPage(1)
+                      }}
+                      aria-label="Diamonds per page"
+                    >
+                      <option value={25}>25 per page</option>
+                      <option value={50}>50 per page</option>
+                      <option value={100}>100 per page</option>
+                    </select>
                   </div>
 
-                  {/* Bulk Selection Bar */}
-                  {selectedDiamondIds.size > 0 && diamondFilterStatus !== 'deleted' && (
+                  {/* Sticky Bulk Selection & Actions Bar */}
+                  {selectedCount > 0 && diamondFilterStatus !== 'deleted' && (
                     <div className="diamonds-bulk-bar" role="region" aria-label="Bulk inventory actions">
                       <span className="diamonds-bulk-count">
-                        <strong>{selectedDiamondIds.size}</strong> diamond{selectedDiamondIds.size === 1 ? '' : 's'} selected
+                        <strong>{selectedCount.toLocaleString()}</strong> selected
+                        {selectionMode === 'all_matching' ? ' (all matching filter)' : ''}
                       </span>
                       <div className="diamonds-bulk-actions">
+                        {canBulkEditPrices && (
+                          <>
+                            <button
+                              type="button"
+                              className="bulk-action-btn"
+                              onClick={() => handleOpenBulkModal('bulk_price_update')}
+                            >
+                              💲 Bulk Edit Prices
+                            </button>
+                            <button
+                              type="button"
+                              className="bulk-action-btn"
+                              onClick={() => handleOpenBulkModal('bulk_discount_update')}
+                            >
+                              🏷 Bulk Discounts
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
-                          className="bulk-delete-selected-btn"
-                          onClick={() => handleBatchDeleteDiamonds(false)}
-                          disabled={bulkDeleting}
+                          className="bulk-action-btn"
+                          onClick={() => handleOpenBulkModal('bulk_status_update')}
                         >
-                          {bulkDeleting ? 'Deleting…' : `🗑 Delete Selected (${selectedDiamondIds.size})`}
+                          👁 Hide / Show
                         </button>
+                        {canBulkEditPrices && (
+                          <>
+                            <button
+                              type="button"
+                              className="bulk-action-btn"
+                              onClick={() => handleOpenBulkModal('bulk_unlock')}
+                            >
+                              🔓 Unlock Selected
+                            </button>
+                            <button
+                              type="button"
+                              className="bulk-delete-selected-btn"
+                              onClick={() => handleOpenBulkModal('bulk_soft_delete')}
+                            >
+                              🗑 Delete ({selectedCount.toLocaleString()})
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           className="bulk-clear-selection-btn"
-                          onClick={() => setSelectedDiamondIds(new Set())}
-                          disabled={bulkDeleting}
+                          onClick={clearSelection}
                         >
-                          Clear Selection
+                          Clear selection
                         </button>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Gmail-Style Cross-Page Filter Selection Banner */}
+                  {diamondFilterStatus !== 'deleted' && allPageSelected && diamondTotalCount > pageSelectableIds.length && (
+                    <div className="diamonds-gmail-banner" role="status">
+                      {selectionMode === 'ids' ? (
+                        <>
+                          <span>
+                            All <strong>{pageSelectableIds.length}</strong> diamonds on this page are selected.{' '}
+                          </span>
+                          <button
+                            type="button"
+                            className="gmail-select-all-link"
+                            onClick={handleSelectAllMatchingFilter}
+                          >
+                            Select all {diamondTotalCount.toLocaleString()} diamonds matching the current search and filters
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            All <strong>{selectedCount.toLocaleString()}</strong> diamonds matching the current search and filters are selected.{' '}
+                          </span>
+                          <button
+                            type="button"
+                            className="gmail-select-all-link"
+                            onClick={clearSelection}
+                          >
+                            Clear selection
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -5122,15 +5608,15 @@ export default function AuthPages({
                         <tr>
                           <th>
                             <div className="diamond-select-header">
-                              {diamondFilterStatus !== 'deleted' && selectableVisibleKeys.length > 0 && (
+                              {diamondFilterStatus !== 'deleted' && pageSelectableIds.length > 0 && (
                                 <input
                                   ref={selectAllCheckboxRef}
                                   type="checkbox"
                                   className="diamond-select-checkbox"
-                                  checked={allVisibleSelected}
-                                  onChange={handleToggleSelectAllDiamonds}
-                                  aria-label="Select all visible diamonds"
-                                  title={allVisibleSelected ? 'Deselect all visible diamonds' : 'Select all visible diamonds'}
+                                  checked={allPageSelected}
+                                  onChange={handleToggleSelectAllPage}
+                                  aria-label="Select all diamonds on this page"
+                                  title={allPageSelected ? 'Deselect all diamonds on this page' : 'Select all diamonds on this page'}
                                 />
                               )}
                               <span>Diamond / SKU</span>
@@ -5145,17 +5631,17 @@ export default function AuthPages({
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredAdminDiamonds.length === 0 ? (
+                        {adminDiamonds.length === 0 ? (
                           <tr>
                             <td colSpan={7} style={{ textAlign: 'center', padding: '28px 16px', color: '#7b7669' }}>
                               No diamonds match the current filter.
                             </td>
                           </tr>
                         ) : (
-                        filteredAdminDiamonds.map((d) => {
+                        adminDiamonds.map((d) => {
                             const dId = String(d.id || '').trim()
                             const selectionKey = String(d.id || d.sku || '').trim()
-                            const isSelected = Boolean(selectionKey && selectedDiamondIds.has(selectionKey))
+                            const isSelected = isRowSelected(selectionKey)
                             const hasInvalidId = !dId
                             const draft = dId ? diamondDrafts[dId] : undefined
                             const rowCategory = draft?.category !== undefined ? draft.category : d.category
@@ -5308,6 +5794,11 @@ export default function AuthPages({
                                         {d.videoUrl && (
                                           <span style={{ fontSize: '9px', fontWeight: 700, background: '#1c1b17', color: '#f7df99', padding: '1px 5px', borderRadius: '3px' }}>
                                             ▶ 360°
+                                          </span>
+                                        )}
+                                        {d.priceLocked && (
+                                          <span className="diamond-lock-badge" title="Manual price locked against Flomiz sync">
+                                            🔒 Manual price
                                           </span>
                                         )}
                                         {hasInvalidId && (
@@ -5601,6 +6092,18 @@ export default function AuthPages({
                                         >
                                           🗑 Delete
                                         </button>
+
+                                        {canBulkEditPrices && (d.priceLocked || d.statusLocked) && (
+                                          <button
+                                            type="button"
+                                            className="diamond-unlock-btn"
+                                            disabled={unlockingDiamondId === dId || hasInvalidId}
+                                            onClick={() => handleUnlockSingleDiamond(dId, d.sku)}
+                                            title="Clear manual price/status locks and resume Flomiz pricing on next sync"
+                                          >
+                                            {unlockingDiamondId === dId ? 'Unlocking…' : '🔓 Resume Flomiz pricing'}
+                                          </button>
+                                        )}
                                       </>
                                     )}
                                   </div>
@@ -5611,6 +6114,399 @@ export default function AuthPages({
                         )}
                       </tbody>
                     </table>
+                  </div>
+
+                  {/* Admin Table Pagination */}
+                  <div className="diamonds-pagination-bar" role="navigation" aria-label="Admin inventory pages">
+                    <span className="diamonds-pagination-info">
+                      Showing {adminDiamonds.length === 0 ? 0 : (diamondPage - 1) * diamondPerPage + 1}–{(diamondPage - 1) * diamondPerPage + adminDiamonds.length} of {diamondTotalCount.toLocaleString()} diamonds
+                    </span>
+                    <div className="diamonds-pagination-controls">
+                      <button
+                        type="button"
+                        className="diamonds-page-btn"
+                        disabled={diamondPage <= 1 || loadingAdminDiamonds}
+                        onClick={() => setDiamondPage(p => Math.max(1, p - 1))}
+                      >
+                        ← Previous
+                      </button>
+                      <span className="diamonds-page-indicator">
+                        Page {diamondPage} of {diamondTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="diamonds-page-btn"
+                        disabled={diamondPage >= diamondTotalPages || loadingAdminDiamonds}
+                        onClick={() => setDiamondPage(p => Math.min(diamondTotalPages, p + 1))}
+                      >
+                        Next →
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Preview-First Bulk Action Modal ── */}
+              {bulkModal && (
+                <div
+                  className="diamond-media-modal-backdrop"
+                  onClick={() => !bulkModal.applying && setBulkModal(null)}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Bulk Inventory Action"
+                >
+                  <div className="bulk-action-modal-card" onClick={(e) => e.stopPropagation()}>
+                    <div className="diamond-media-manager-header">
+                      <div>
+                        <h3>
+                          {bulkModal.action === 'bulk_price_update' && '💲 Bulk Price Update'}
+                          {bulkModal.action === 'bulk_discount_update' && '🏷 Bulk Discount Update'}
+                          {bulkModal.action === 'bulk_status_update' && '👁 Bulk Hide / Show'}
+                          {bulkModal.action === 'bulk_soft_delete' && '🗑 Bulk Soft Delete Inventory'}
+                          {bulkModal.action === 'bulk_unlock' && '🔓 Unlock Selected (Resume Flomiz Sync)'}
+                        </h3>
+                        <p>
+                          Applying to <strong>{selectedCount.toLocaleString()}</strong> selected diamond{selectedCount === 1 ? '' : 's'}
+                          {selectionMode === 'all_matching' ? ' matching current search & filters' : ''}.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="diamond-media-modal-close"
+                        onClick={() => !bulkModal.applying && setBulkModal(null)}
+                        aria-label="Close bulk modal"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {bulkModal.error && (
+                      <p className="auth-status auth-status--error" style={{ marginBottom: '14px' }}>
+                        {bulkModal.error}
+                      </p>
+                    )}
+
+                    {selectedCount > 5000 && (
+                      <div className="bulk-alert-box bulk-alert-box--error" style={{ marginBottom: '14px' }}>
+                        <strong>Action Blocked:</strong> You have selected <strong>{selectedCount.toLocaleString()}</strong> diamonds.
+                        The maximum allowed batch size is 5,000 diamonds. Please close this dialog and narrow your search or filters.
+                      </div>
+                    )}
+
+                    {bulkModal.step === 'configure' && (
+                      <div className="bulk-modal-form">
+                        {bulkModal.action === 'bulk_price_update' && (
+                          <>
+                            <div className="bulk-form-row">
+                              <label>
+                                Which price to update:
+                                <select
+                                  value={bulkModal.operation === 'customer_from_dealer_percent' ? 'customer' : bulkModal.target}
+                                  disabled={bulkModal.operation === 'customer_from_dealer_percent'}
+                                  onChange={(e) => setBulkModal(prev => prev ? { ...prev, target: e.target.value as 'customer' | 'dealer' | 'both' } : null)}
+                                >
+                                  <option value="customer">Customer Price Only</option>
+                                  <option value="dealer">Dealer Price Only</option>
+                                  <option value="both">Both Customer &amp; Dealer Prices</option>
+                                </select>
+                              </label>
+
+                              <label>
+                                Operation:
+                                <select
+                                  value={bulkModal.operation}
+                                  onChange={(e) => {
+                                    const op = e.target.value
+                                    setBulkModal(prev => prev ? {
+                                      ...prev,
+                                      operation: op,
+                                      target: op === 'customer_from_dealer_percent' ? 'customer' : prev.target,
+                                    } : null)
+                                  }}
+                                >
+                                  <option value="increase_percent">Increase by %</option>
+                                  <option value="decrease_percent">Decrease by %</option>
+                                  <option value="add_amount">Add $</option>
+                                  <option value="subtract_amount">Subtract $</option>
+                                  <option value="set_exact">Set exact $</option>
+                                  <option value="customer_from_dealer_percent">Set Customer = Dealer price + X%</option>
+                                </select>
+                              </label>
+                            </div>
+
+                            <div className="bulk-form-row">
+                              <label>
+                                {['increase_percent', 'decrease_percent', 'customer_from_dealer_percent'].includes(bulkModal.operation)
+                                  ? 'Percentage (%):'
+                                  : 'Amount ($):'}
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  placeholder={['increase_percent', 'decrease_percent', 'customer_from_dealer_percent'].includes(bulkModal.operation) ? 'e.g. 15' : 'e.g. 100.00'}
+                                  value={bulkModal.value}
+                                  onChange={(e) => setBulkModal(prev => prev ? { ...prev, value: e.target.value } : null)}
+                                />
+                              </label>
+                            </div>
+
+                            <label className="bulk-checkbox-label">
+                              <input
+                                type="checkbox"
+                                checked={bulkModal.roundToNearestDollar}
+                                onChange={(e) => setBulkModal(prev => prev ? { ...prev, roundToNearestDollar: e.target.checked } : null)}
+                              />
+                              <span>Round calculated prices to nearest $1 (default is exact cents)</span>
+                            </label>
+                            <p className="bulk-helper-note">
+                              Diamonds with an existing discount will keep their Discount % and automatically recalculate Disc $. All changes run in one atomic transaction and lock prices from Flomiz overwrite.
+                            </p>
+                          </>
+                        )}
+
+                        {bulkModal.action === 'bulk_discount_update' && (
+                          <>
+                            <div className="bulk-form-row">
+                              <label>
+                                Apply discount to:
+                                <select
+                                  value={bulkModal.target}
+                                  onChange={(e) => setBulkModal(prev => prev ? { ...prev, target: e.target.value as 'customer' | 'dealer' | 'both' } : null)}
+                                >
+                                  <option value="customer">Customer Discount Only</option>
+                                  <option value="dealer">Dealer Discount Only</option>
+                                  <option value="both">Both Customer &amp; Dealer Discounts</option>
+                                </select>
+                              </label>
+
+                              <label>
+                                Discount action:
+                                <select
+                                  value={bulkModal.operation}
+                                  onChange={(e) => setBulkModal(prev => prev ? { ...prev, operation: e.target.value } : null)}
+                                >
+                                  <option value="set_percent">Set Discount % (e.g. 15% OFF)</option>
+                                  <option value="set_amount">Set Discounted Sale Price ($)</option>
+                                  <option value="remove">Remove Discount (No discount applied)</option>
+                                </select>
+                              </label>
+                            </div>
+
+                            {bulkModal.operation !== 'remove' && (
+                              <>
+                                <div className="bulk-form-row">
+                                  <label>
+                                    {bulkModal.operation === 'set_percent' ? 'Discount Percentage (%):' : 'Sale Price ($):'}
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      placeholder={bulkModal.operation === 'set_percent' ? 'e.g. 20' : 'e.g. 1200'}
+                                      value={bulkModal.value}
+                                      onChange={(e) => setBulkModal(prev => prev ? { ...prev, value: e.target.value } : null)}
+                                    />
+                                  </label>
+                                </div>
+                                <label className="bulk-checkbox-label">
+                                  <input
+                                    type="checkbox"
+                                    checked={bulkModal.roundToNearestDollar}
+                                    onChange={(e) => setBulkModal(prev => prev ? { ...prev, roundToNearestDollar: e.target.checked } : null)}
+                                  />
+                                  <span>Round discounted price to nearest $1</span>
+                                </label>
+                              </>
+                            )}
+                          </>
+                        )}
+
+                        {bulkModal.action === 'bulk_status_update' && (
+                          <div className="bulk-form-row">
+                            <label>
+                              New visibility status:
+                              <select
+                                value={bulkModal.operation}
+                                onChange={(e) => setBulkModal(prev => prev ? { ...prev, operation: e.target.value } : null)}
+                              >
+                                <option value="hidden">Hide from Storefront (Hidden)</option>
+                                <option value="published">Show on Storefront (Published)</option>
+                              </select>
+                            </label>
+                          </div>
+                        )}
+
+                        {bulkModal.action === 'bulk_unlock' && (
+                          <p className="bulk-helper-note">
+                            Unlocking clears <strong>Manual price</strong> and <strong>Status lock</strong> flags on selected diamonds so the next Flomiz sync updates their prices and staging status automatically. Existing prices are not changed until you sync.
+                          </p>
+                        )}
+
+                        {bulkModal.action === 'bulk_soft_delete' && (
+                          <div className="bulk-delete-explainer">
+                            <strong>Soft Delete (Recommended — Recoverable)</strong>
+                            <p>
+                              Selected stones will be hidden from the live storefront immediately and moved to the <strong>&quot;Deleted Stones&quot;</strong> archive. You can restore individual stones anytime or click <strong>Undo Last Bulk Action</strong>. Permanent deletion is intentionally disabled so order/quote history and sync protections remain intact.
+                            </p>
+                          </div>
+                        )}
+
+                        <div className="bulk-modal-footer">
+                          <button
+                            type="button"
+                            className="button-secondary"
+                            onClick={() => setBulkModal(null)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="button-primary"
+                            onClick={handleRunBulkPreview}
+                            disabled={bulkModal.loadingPreview || selectedCount > 5000}
+                          >
+                            {bulkModal.loadingPreview ? 'Calculating Preview…' : 'Preview Changes →'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {bulkModal.step === 'preview' && bulkModal.preview && (
+                      <div className="bulk-modal-preview">
+                        <div className="bulk-preview-summary">
+                          <span>
+                            <strong>{bulkModal.preview.affectedCount.toLocaleString()}</strong> row{bulkModal.preview.affectedCount === 1 ? '' : 's'} affected
+                          </span>
+                          {bulkModal.preview.skippedCount > 0 && (
+                            <span className="bulk-badge-muted">{bulkModal.preview.skippedCount} skipped</span>
+                          )}
+                          {bulkModal.preview.warningCount > 0 && (
+                            <span className="bulk-badge-warn">⚠️ {bulkModal.preview.warningCount} below dealer price</span>
+                          )}
+                          {bulkModal.preview.errorCount > 0 && (
+                            <span className="bulk-badge-error">✕ {bulkModal.preview.errorCount} validation error(s)</span>
+                          )}
+                        </div>
+
+                        {bulkModal.preview.errorCount > 0 && (
+                          <div className="bulk-alert-box bulk-alert-box--error">
+                            <strong>Blocked: Fix or narrow selection — {bulkModal.preview.errorCount} row(s) failed validation (no rows will change):</strong>
+                            <ul>
+                              {bulkModal.preview.errors.map((err, i) => (
+                                <li key={`${err.sku}-${i}`}><strong>{err.sku}:</strong> {err.reason}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {bulkModal.preview.warningCount > 0 && (
+                          <div className="bulk-alert-box bulk-alert-box--warn">
+                            <strong>Margin Warning (Non-Blocking):</strong> Customer price falls below Dealer price on {bulkModal.preview.warningCount} diamond(s). Review before confirming:
+                            <ul>
+                              {bulkModal.preview.warnings.slice(0, 5).map((w, i) => (
+                                <li key={`${w.sku}-${i}`}><strong>{w.sku}:</strong> {w.message}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {bulkModal.preview.skippedCount > 0 && (
+                          <div className="bulk-alert-box bulk-alert-box--muted">
+                            <strong>Skipped ({bulkModal.preview.skippedCount}):</strong>{' '}
+                            {bulkModal.preview.skipped.map(s => `${s.sku} (${s.reason})`).join('; ')}
+                          </div>
+                        )}
+
+                        {bulkModal.preview.previewRows.length > 0 && (
+                          <div className="bulk-preview-table-wrap">
+                            <p style={{ fontSize: '11.5px', color: '#6d6a60', margin: '0 0 6px' }}>
+                              Showing first {bulkModal.preview.previewRows.length} of {bulkModal.preview.affectedCount.toLocaleString()} affected rows (computed by server integer-cents engine):
+                            </p>
+                            <table className="bulk-preview-table">
+                              <thead>
+                                <tr>
+                                  <th>SKU</th>
+                                  <th>Customer List (Old → New)</th>
+                                  <th>Customer Sale (Old → New)</th>
+                                  <th>Dealer List (Old → New)</th>
+                                  <th>Dealer Sale (Old → New)</th>
+                                  <th>Status</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {bulkModal.preview.previewRows.map((r) => (
+                                  <tr key={r.id || r.sku} className={r.warning ? 'bulk-preview-row--warn' : ''}>
+                                    <td><strong>{r.sku}</strong></td>
+                                    <td>
+                                      ${r.oldCustomerListPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} →{' '}
+                                      <strong>${r.newCustomerListPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                                    </td>
+                                    <td>
+                                      ${r.oldCustomerSalePrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} →{' '}
+                                      <strong>${r.newCustomerSalePrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                                      {r.newCustomerDiscountPercent ? ` (${r.newCustomerDiscountPercent}% off)` : ''}
+                                    </td>
+                                    <td>
+                                      ${r.oldDealerListPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} →{' '}
+                                      <strong>${r.newDealerListPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                                    </td>
+                                    <td>
+                                      ${r.oldDealerSalePrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} →{' '}
+                                      <strong>${r.newDealerSalePrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                                      {r.newDealerDiscountPercent ? ` (${r.newDealerDiscountPercent}% off)` : ''}
+                                    </td>
+                                    <td>{r.oldStatus} → {r.newStatus}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {bulkModal.action === 'bulk_soft_delete' && bulkModal.preview.canApply && (
+                          <div className="bulk-delete-confirm-box">
+                            <label>
+                              To confirm soft-deleting <strong>{bulkModal.preview.affectedCount}</strong> diamond(s), type{' '}
+                              <code>DELETE</code> or <code>{bulkModal.preview.affectedCount}</code> below:
+                              <input
+                                type="text"
+                                placeholder={`Type DELETE or ${bulkModal.preview.affectedCount}`}
+                                value={bulkModal.confirmation}
+                                onChange={(e) => setBulkModal(prev => prev ? { ...prev, confirmation: e.target.value } : null)}
+                                autoFocus
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        <div className="bulk-modal-footer">
+                          <button
+                            type="button"
+                            className="button-secondary"
+                            onClick={() => setBulkModal(prev => prev ? { ...prev, step: 'configure', error: null } : null)}
+                            disabled={bulkModal.applying}
+                          >
+                            ← Back
+                          </button>
+                          <button
+                            type="button"
+                            className={bulkModal.action === 'bulk_soft_delete' ? 'bulk-delete-selected-btn' : 'button-primary'}
+                            onClick={handleConfirmBulkApply}
+                            disabled={
+                              bulkModal.applying ||
+                              !bulkModal.preview.canApply ||
+                              selectedCount > 5000 ||
+                              (bulkModal.action === 'bulk_soft_delete' &&
+                                bulkModal.confirmation.trim() !== 'DELETE' &&
+                                bulkModal.confirmation.trim() !== String(bulkModal.preview.affectedCount))
+                            }
+                          >
+                            {bulkModal.applying
+                              ? 'Applying Transaction…'
+                              : bulkModal.action === 'bulk_soft_delete'
+                              ? `Confirm Soft Delete (${bulkModal.preview.affectedCount})`
+                              : `Confirm & Apply (${bulkModal.preview.affectedCount})`}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

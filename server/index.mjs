@@ -43,7 +43,11 @@ import {
   handleDeleteAdminDiamond,
   handleRestoreAdminDiamond,
   handleBatchPublishAdminDiamonds,
-  handleBatchDeleteAdminDiamonds,
+  handleBulkPreviewAdminDiamonds,
+  handleBulkApplyAdminDiamonds,
+  handleBulkDeleteAdminDiamonds,
+  handleBulkUndoAdminDiamonds,
+  handleGetBulkBatches,
   handleSyncFlomizToStaging,
   handleTestFlomizConnection,
   handleUpdateFlomizConfig,
@@ -253,8 +257,20 @@ const server = createServer(async (req, res) => {
         if (req.method === 'PATCH' && url.pathname === '/api/admin/diamonds/batch-publish') {
           return await handleBatchPublishAdminDiamonds(req, res, admin)
         }
-        if (req.method === 'POST' && url.pathname === '/api/admin/diamonds/batch-delete') {
-          return await handleBatchDeleteAdminDiamonds(req, res, admin)
+        if (req.method === 'POST' && url.pathname === '/api/admin/diamonds/bulk-preview') {
+          return await handleBulkPreviewAdminDiamonds(req, res, admin)
+        }
+        if (req.method === 'POST' && url.pathname === '/api/admin/diamonds/bulk-apply') {
+          return await handleBulkApplyAdminDiamonds(req, res, admin)
+        }
+        if (req.method === 'POST' && url.pathname === '/api/admin/diamonds/bulk-delete') {
+          return await handleBulkDeleteAdminDiamonds(req, res, admin)
+        }
+        if (req.method === 'POST' && url.pathname === '/api/admin/diamonds/bulk-undo') {
+          return await handleBulkUndoAdminDiamonds(req, res, admin)
+        }
+        if (req.method === 'GET' && url.pathname === '/api/admin/diamonds/bulk-batches') {
+          return await handleGetBulkBatches(req, res, admin)
         }
         if (req.method === 'PATCH' && /^\/api\/admin\/diamonds\/[a-zA-Z0-9_-]+$/i.test(url.pathname)) {
           const id = url.pathname.split('/').pop()

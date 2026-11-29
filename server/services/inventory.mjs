@@ -1,12 +1,27 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { json, bodyJson, db, supabaseReady } from './shared.mjs'
+import { randomUUID } from 'node:crypto'
+import {
+  json,
+  bodyJson,
+  db,
+  supabaseReady,
+  getSupabaseUrl,
+  getSupabaseServiceRoleKey,
+} from './shared.mjs'
 import {
   computeDiscount,
   processDiamondPricingUpdates,
   roundMoney,
   roundPercent,
 } from './pricing.mjs'
+import {
+  computeBulkInventoryPlan,
+  MAX_BULK_BATCH_ROWS,
+  createBulkPreviewToken,
+  verifyAndExtractBulkPreviewToken,
+} from './centsPricing.mjs'
+import { sendEmailNotification } from './mailer.mjs'
 
 // ── Flomiz Stock Pull API Configuration ─────────────────────────────────────
 const FLOMIZ_CONFIG_FILE = path.resolve(process.cwd(), '.flomiz_config.json')
@@ -459,13 +474,20 @@ export function saveLocalInventory(items) {
 }
 
 let memoryInventory = loadLocalInventory()
+let memoryBulkBatches = []
 
 export function resetMemoryInventory(toSeeds = true) {
   if (toSeeds) {
-    memoryInventory = JSON.parse(JSON.stringify(INITIAL_SEED_DIAMONDS))
+    memoryInventory = JSON.parse(JSON.stringify(INITIAL_SEED_DIAMONDS)).map(item => ({
+      priceLocked: false,
+      statusLocked: false,
+      updatedAt: item.updatedAt || '2026-11-01T00:00:00.000Z',
+      ...item,
+    }))
   } else {
     memoryInventory = []
   }
+  memoryBulkBatches = []
   saveLocalInventory(memoryInventory)
 }
 
@@ -1080,6 +1102,10 @@ export function normalizeFlomizProduct(raw) {
     imageUrl,
     videoUrl: raw.videoUrl || null,
     status: String(raw.ProductStatus || 'Available').toLowerCase(),
+    productStatus: String(raw.ProductStatus || 'Available').toLowerCase(),
+    availableForSale: raw.AvailableForSale !== undefined && raw.AvailableForSale !== null
+      ? Number(raw.AvailableForSale)
+      : (raw.Stock !== undefined && raw.Stock !== null ? Number(raw.Stock) : 1),
     source: 'flomiz_api',
     branch: raw.Branch || '',
     categoryName: raw.CategoryName || '',
@@ -1108,6 +1134,7 @@ export function clearFlomizCache() {
  * Synchronizes inventory from Flomiz Stock API (Pull Method).
  * Endpoint: GET {baseUrl}/api/stock-api/products
  * Header: x-api-key: {apiKey}
+ * When page and perPage are omitted/null, Flomiz returns the complete unpaginated snapshot.
  */
 export async function syncFlomizCatalog(page = 1, perPage = 100, forceRefresh = false) {
   const apiKey = getFlomizApiKey()
@@ -1126,10 +1153,11 @@ export async function syncFlomizCatalog(page = 1, perPage = 100, forceRefresh = 
   }
 
   const queryParams = new URLSearchParams()
-  if (page) queryParams.set('Page', String(page))
-  if (perPage) queryParams.set('PerPage', String(perPage))
+  if (page !== null && page !== undefined) queryParams.set('Page', String(page))
+  if (perPage !== null && perPage !== undefined) queryParams.set('PerPage', String(perPage))
 
-  const endpoint = `${baseUrl}/api/stock-api/products?${queryParams.toString()}`
+  const qs = queryParams.toString()
+  const endpoint = qs ? `${baseUrl}/api/stock-api/products?${qs}` : `${baseUrl}/api/stock-api/products`
 
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 10000)
@@ -1174,10 +1202,39 @@ export async function syncFlomizCatalog(page = 1, perPage = 100, forceRefresh = 
         ttlMs: 15 * 60 * 1000,
       }
 
-      // Merge into local memory inventory so local search & upload operations retain external stock
+      // Merge into local memory inventory without clobbering soft-deleted stones or locked price/status
       const skuMap = new Map(memoryInventory.map(item => [item.sku, item]))
       for (const item of normalized) {
-        skuMap.set(item.sku, item)
+        const existing = skuMap.get(item.sku)
+        if (existing) {
+          if (existing.deletedAt || existing.deleted_at) continue
+          const isSoldOrUnavailable = item.productStatus !== 'available' || !(item.availableForSale > 0)
+          skuMap.set(item.sku, {
+            ...existing,
+            category: item.category || existing.category,
+            shape: item.shape,
+            carat: item.carat,
+            color: item.color,
+            clarity: item.clarity,
+            cut: item.cut,
+            polish: item.polish,
+            symmetry: item.symmetry,
+            fluorescence: item.fluorescence,
+            lab: item.lab,
+            certificateNumber: item.certificateNumber,
+            measurements: item.measurements,
+            imageUrl: item.imageUrl || existing.imageUrl,
+            videoUrl: item.videoUrl || existing.videoUrl,
+            customerPrice: existing.priceLocked ? existing.customerPrice : item.customerPrice,
+            price: existing.priceLocked ? existing.price : item.price,
+            dealerPrice: existing.priceLocked ? existing.dealerPrice : item.dealerPrice,
+            wholesalePrice: existing.priceLocked ? existing.wholesalePrice : item.wholesalePrice,
+            status: isSoldOrUnavailable ? 'hidden' : (existing.statusLocked ? existing.status : item.status),
+            updatedAt: item.updatedAt,
+          })
+        } else {
+          skuMap.set(item.sku, item)
+        }
       }
       memoryInventory = Array.from(skuMap.values())
 
@@ -1732,84 +1789,146 @@ export function handleDownloadTemplate(req, res) {
  * ── Admin Diamonds Inventory & Price Management Handlers ──────────────────
  */
 
+async function dbQueryWithExactCount(pathWithQuery) {
+  const baseUrl = getSupabaseUrl()
+  const key = getSupabaseServiceRoleKey()
+  const response = await fetch(`${baseUrl}/rest/v1/${pathWithQuery}`, {
+    method: 'GET',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      Prefer: 'count=exact',
+    },
+  })
+  const text = await response.text()
+  if (!response.ok) {
+    throw new Error(`Database request failed (${response.status}): ${text.slice(0, 300)}`)
+  }
+  const rows = text ? JSON.parse(text) : []
+  const contentRange = response.headers.get('content-range') || ''
+  const match = /\/(\d+)$/.exec(contentRange)
+  const totalCount = match ? Number(match[1]) : (Array.isArray(rows) ? rows.length : 0)
+  return { rows, totalCount }
+}
+
+function buildAdminFilterQuery({ status, category, search }) {
+  let query = 'diamonds_inventory?select=*&order=created_at.desc'
+  if (status === 'deleted') {
+    query += '&deleted_at=not.is.null'
+  } else {
+    query += '&deleted_at=is.null'
+    if (status && status !== 'all') {
+      query += `&status=eq.${encodeURIComponent(status)}`
+    }
+  }
+  if (category && category !== 'all') {
+    query += `&category=eq.${encodeURIComponent(category)}`
+  }
+  if (search) {
+    const cleanSearch = String(search).trim().replace(/[(),*]/g, ' ')
+    if (cleanSearch) {
+      const pattern = encodeURIComponent(`*${cleanSearch}*`)
+      query += `&or=(sku.ilike.${pattern},certificate_number.ilike.${pattern},shape.ilike.${pattern},category.ilike.${pattern})`
+    }
+  }
+  return query
+}
+
+function formatAdminDiamondRow(r) {
+  const customerListPrice = parseFloat(r.customer_price ?? r.customerPrice ?? r.price) || 0
+  const customerDiscPrice = (r.customer_discount_price ?? r.customerDiscountPrice) != null
+    ? parseFloat(r.customer_discount_price ?? r.customerDiscountPrice)
+    : null
+  const customerDiscPct = (r.customer_discount_percent ?? r.customerDiscountPercent) != null
+    ? parseFloat(r.customer_discount_percent ?? r.customerDiscountPercent)
+    : null
+  const customerEffectivePrice = customerDiscPrice != null ? customerDiscPrice : customerListPrice
+
+  const dealerListPrice = parseFloat(r.dealer_price ?? r.dealerPrice ?? r.wholesalePrice) || 0
+  const dealerDiscPrice = (r.dealer_discount_price ?? r.dealerDiscountPrice) != null
+    ? parseFloat(r.dealer_discount_price ?? r.dealerDiscountPrice)
+    : null
+  const dealerDiscPct = (r.dealer_discount_percent ?? r.dealerDiscountPercent) != null
+    ? parseFloat(r.dealer_discount_percent ?? r.dealerDiscountPercent)
+    : null
+  const dealerEffectivePrice = dealerDiscPrice != null ? dealerDiscPrice : dealerListPrice
+
+  return {
+    id: r.id,
+    sku: r.sku,
+    category: r.category || 'Certified Diamonds',
+    shape: r.shape,
+    carat: parseFloat(r.carat) || 0,
+    color: r.color,
+    clarity: r.clarity,
+    cut: r.cut,
+    polish: r.polish,
+    symmetry: r.symmetry,
+    fluorescence: r.fluorescence,
+    lab: r.lab,
+    certificateNumber: r.certificate_number ?? r.certificateNumber,
+    customerPrice: customerListPrice,
+    customerDiscountPrice: customerDiscPrice,
+    customerDiscountPercent: customerDiscPct,
+    customerEffectivePrice,
+    dealerPrice: dealerListPrice,
+    dealerDiscountPrice: dealerDiscPrice,
+    dealerDiscountPercent: dealerDiscPct,
+    dealerEffectivePrice,
+    price: customerListPrice,
+    wholesalePrice: dealerListPrice,
+    measurements: r.measurements,
+    imageUrl: r.image_url ?? r.imageUrl ?? null,
+    videoUrl: r.video_url ?? r.videoUrl ?? null,
+    status: r.status || 'published',
+    source: r.source || 'excel_upload',
+    priceLocked: Boolean(r.price_locked ?? r.priceLocked),
+    statusLocked: Boolean(r.status_locked ?? r.statusLocked),
+    deletedAt: r.deleted_at || r.deletedAt || null,
+    updatedAt: r.updated_at || r.updatedAt || null,
+    createdAt: r.created_at || r.createdAt || null,
+  }
+}
+
 export async function handleGetAdminDiamonds(req, res, admin, url) {
   if (!admin) return json(res, 401, { error: 'Admin authorization required.' })
 
-  const category = url.searchParams.get('category')
-  const status = url.searchParams.get('status')
-  const search = url.searchParams.get('search') || url.searchParams.get('q')
+  const parsedUrl = url || new URL(req?.url || '/api/admin/diamonds', 'http://localhost')
+  const category = parsedUrl.searchParams.get('category') || 'all'
+  const status = parsedUrl.searchParams.get('status') || 'all'
+  const search = parsedUrl.searchParams.get('search') || parsedUrl.searchParams.get('q') || ''
+
+  const hasPaging = parsedUrl.searchParams.has('page') || parsedUrl.searchParams.has('perPage')
+  const page = Math.max(1, parseInt(parsedUrl.searchParams.get('page') || '1', 10) || 1)
+  const perPage = Math.min(250, Math.max(1, parseInt(parsedUrl.searchParams.get('perPage') || '25', 10) || 25))
 
   let items = []
+  let totalCount = 0
+  let loadedFromDb = false
 
   if (supabaseReady()) {
     try {
-      let query = 'diamonds_inventory?select=*&order=created_at.desc&limit=250'
-      if (status === 'deleted') {
-        query += '&deleted_at=not.is.null'
+      let query = buildAdminFilterQuery({ status, category, search })
+      if (hasPaging) {
+        const offset = (page - 1) * perPage
+        query += `&limit=${perPage}&offset=${offset}`
       } else {
-        query += '&deleted_at=is.null'
-        if (status && status !== 'all') {
-          query += `&status=eq.${encodeURIComponent(status)}`
-        }
+        query += `&limit=${MAX_BULK_BATCH_ROWS}`
       }
-      if (category && category !== 'all') {
-        query += `&category=eq.${encodeURIComponent(category)}`
-      }
-      const rows = await db(query)
-      if (Array.isArray(rows)) {
-        items = rows.map(r => {
-          const customerListPrice = parseFloat(r.customer_price) || 0
-          const customerDiscPrice = r.customer_discount_price != null ? parseFloat(r.customer_discount_price) : null
-          const customerDiscPct = r.customer_discount_percent != null ? parseFloat(r.customer_discount_percent) : null
-          const customerEffectivePrice = customerDiscPrice != null ? customerDiscPrice : customerListPrice
-
-          const dealerListPrice = parseFloat(r.dealer_price) || 0
-          const dealerDiscPrice = r.dealer_discount_price != null ? parseFloat(r.dealer_discount_price) : null
-          const dealerDiscPct = r.dealer_discount_percent != null ? parseFloat(r.dealer_discount_percent) : null
-          const dealerEffectivePrice = dealerDiscPrice != null ? dealerDiscPrice : dealerListPrice
-
-          return {
-            id: r.id,
-            sku: r.sku,
-            category: r.category || 'Certified Diamonds',
-            shape: r.shape,
-            carat: parseFloat(r.carat) || 0,
-            color: r.color,
-            clarity: r.clarity,
-            cut: r.cut,
-            polish: r.polish,
-            symmetry: r.symmetry,
-            fluorescence: r.fluorescence,
-            lab: r.lab,
-            certificateNumber: r.certificate_number,
-            customerPrice: customerListPrice,
-            customerDiscountPrice: customerDiscPrice,
-            customerDiscountPercent: customerDiscPct,
-            customerEffectivePrice,
-            dealerPrice: dealerListPrice,
-            dealerDiscountPrice: dealerDiscPrice,
-            dealerDiscountPercent: dealerDiscPct,
-            dealerEffectivePrice,
-            price: customerListPrice,
-            wholesalePrice: dealerListPrice,
-            measurements: r.measurements,
-            imageUrl: r.image_url,
-            videoUrl: r.video_url,
-            status: r.status,
-            source: r.source,
-            deletedAt: r.deleted_at || null,
-            updatedAt: r.updated_at,
-            createdAt: r.created_at,
-          }
-        })
+      const result = await dbQueryWithExactCount(query)
+      if (Array.isArray(result.rows)) {
+        loadedFromDb = true
+        items = result.rows.map(formatAdminDiamondRow)
+        totalCount = result.totalCount
       }
     } catch (err) {
       console.warn('Failed to load admin diamonds from DB:', err.message)
     }
   }
 
-  // Fallback to memoryInventory if DB has no rows
-  if (items.length === 0 && memoryInventory.length > 0) {
+  // Fallback to memoryInventory if DB is not connected or errored
+  if (!loadedFromDb && memoryInventory.length > 0) {
     let memSource = memoryInventory
     if (status === 'deleted') {
       memSource = memSource.filter(item => Boolean(item.deletedAt || item.deleted_at))
@@ -1819,47 +1938,24 @@ export async function handleGetAdminDiamonds(req, res, admin, url) {
         memSource = memSource.filter(item => item.status === status)
       }
     }
+    if (category && category !== 'all') {
+      memSource = memSource.filter(item => (item.category || 'Certified Diamonds') === category)
+    }
+    if (search) {
+      const s = search.toLowerCase()
+      memSource = memSource.filter(i =>
+        i.sku?.toLowerCase().includes(s) ||
+        (i.certificateNumber || i.certificate_number)?.toLowerCase().includes(s) ||
+        i.shape?.toLowerCase().includes(s) ||
+        i.category?.toLowerCase().includes(s)
+      )
+    }
 
-    items = memSource.map(item => {
-      const customerListPrice = parseFloat(item.customerPrice ?? item.price) || 0
-      const customerDiscPrice = item.customerDiscountPrice != null ? parseFloat(item.customerDiscountPrice) : null
-      const customerDiscPct = item.customerDiscountPercent != null ? parseFloat(item.customerDiscountPercent) : null
-      const customerEffectivePrice = customerDiscPrice != null ? customerDiscPrice : customerListPrice
-
-      const dealerListPrice = parseFloat(item.dealerPrice ?? item.wholesalePrice) || 0
-      const dealerDiscPrice = item.dealerDiscountPrice != null ? parseFloat(item.dealerDiscountPrice) : null
-      const dealerDiscPct = item.dealerDiscountPercent != null ? parseFloat(item.dealerDiscountPercent) : null
-      const dealerEffectivePrice = dealerDiscPrice != null ? dealerDiscPrice : dealerListPrice
-
-      return {
-        ...item,
-        category: item.category || 'Certified Diamonds',
-        customerPrice: customerListPrice,
-        customerDiscountPrice: customerDiscPrice,
-        customerDiscountPercent: customerDiscPct,
-        customerEffectivePrice,
-        dealerPrice: dealerListPrice,
-        dealerDiscountPrice: dealerDiscPrice,
-        dealerDiscountPercent: dealerDiscPct,
-        dealerEffectivePrice,
-        price: customerListPrice,
-        wholesalePrice: dealerListPrice,
-        deletedAt: item.deletedAt || item.deleted_at || null,
-        status: item.status || 'published',
-        source: item.source || 'excel_upload',
-      }
-    })
-  }
-
-  // Filter in memory for search
-  if (search) {
-    const s = search.toLowerCase()
-    items = items.filter(i =>
-      i.sku?.toLowerCase().includes(s) ||
-      i.certificateNumber?.toLowerCase().includes(s) ||
-      i.shape?.toLowerCase().includes(s) ||
-      i.category?.toLowerCase().includes(s)
-    )
+    totalCount = memSource.length
+    const sliced = hasPaging
+      ? memSource.slice((page - 1) * perPage, page * perPage)
+      : memSource
+    items = sliced.map(formatAdminDiamondRow)
   }
 
   // Guarantee every diamond returned from admin diamonds API has a strictly non-null, unique id
@@ -1888,7 +1984,18 @@ export async function handleGetAdminDiamonds(req, res, admin, url) {
     deleted: allDiamonds.filter(i => Boolean(i.deletedAt || i.deleted_at)).length,
   }
 
-  return json(res, 200, { items, counts })
+  return json(res, 200, {
+    items,
+    totalCount,
+    page: hasPaging ? page : 1,
+    perPage: hasPaging ? perPage : items.length || 25,
+    totalPages: hasPaging ? Math.max(1, Math.ceil(totalCount / perPage)) : 1,
+    counts,
+  })
+}
+
+export function hasBulkPricePrivilege(admin) {
+  return admin?.role === 'super_admin' || admin?.role === 'admin'
 }
 
 export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
@@ -1902,6 +2009,10 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
   }
   const safeId = encodeURIComponent(cleanId)
   const input = await bodyJson(req)
+
+  if (input.unlockPricing === true && !hasBulkPricePrivilege(admin)) {
+    return json(res, 403, { error: 'Only Super Admin and Admin roles can resume Flomiz pricing.' })
+  }
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId)
   const filterQuery = isUuid ? `id=eq.${safeId}` : `sku=eq.${safeId}`
@@ -1925,19 +2036,45 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
   }
 
   let pricingUpdates = {}
-  try {
-    pricingUpdates = processDiamondPricingUpdates(existing, input)
-  } catch (err) {
-    return json(res, 400, { error: err.message })
+  if (input.unlockPricing !== true) {
+    try {
+      pricingUpdates = processDiamondPricingUpdates(existing, input)
+    } catch (err) {
+      return json(res, 400, { error: err.message })
+    }
   }
 
+  const nowIso = new Date().toISOString()
   const updates = {
     ...pricingUpdates,
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso,
   }
 
-  if (input.category !== undefined) updates.category = String(input.category).trim()
-  if (input.status !== undefined) updates.status = input.status
+  if (input.unlockPricing === true) {
+    updates.price_locked = false
+    updates.status_locked = false
+  } else {
+    const oldCustPrice = Number(existing.customer_price ?? existing.customerPrice ?? existing.price ?? 0)
+    const oldDealerPrice = Number(existing.dealer_price ?? existing.dealerPrice ?? existing.wholesalePrice ?? 0)
+    const oldCustDisc = existing.customer_discount_price ?? existing.customerDiscountPrice ?? null
+    const oldDealerDisc = existing.dealer_discount_price ?? existing.dealerDiscountPrice ?? null
+    const priceChanged =
+      (updates.customer_price !== undefined && updates.customer_price !== oldCustPrice) ||
+      (updates.dealer_price !== undefined && updates.dealer_price !== oldDealerPrice) ||
+      (updates.customer_discount_price !== undefined && updates.customer_discount_price !== (oldCustDisc != null ? Number(oldCustDisc) : null)) ||
+      (updates.dealer_discount_price !== undefined && updates.dealer_discount_price !== (oldDealerDisc != null ? Number(oldDealerDisc) : null))
+
+    if (priceChanged || input.lockPrice === true) {
+      updates.price_locked = true
+    }
+    if (input.category !== undefined) updates.category = String(input.category).trim()
+    if (input.status !== undefined) {
+      updates.status = input.status
+      if (input.status !== existing.status) {
+        updates.status_locked = true
+      }
+    }
+  }
 
   if (supabaseReady()) {
     try {
@@ -1964,6 +2101,14 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
   if (memItem) {
     if (updates.category) memItem.category = updates.category
     if (updates.status) memItem.status = updates.status
+    if (updates.price_locked !== undefined) {
+      memItem.priceLocked = updates.price_locked
+      memItem.price_locked = updates.price_locked
+    }
+    if (updates.status_locked !== undefined) {
+      memItem.statusLocked = updates.status_locked
+      memItem.status_locked = updates.status_locked
+    }
     if (updates.customer_price !== undefined) {
       memItem.customerPrice = updates.customer_price
       memItem.price = updates.customer_price
@@ -1984,6 +2129,8 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
     if (updates.dealer_discount_percent !== undefined) {
       memItem.dealerDiscountPercent = updates.dealer_discount_percent
     }
+    memItem.updatedAt = nowIso
+    memItem.updated_at = nowIso
     saveLocalInventory(memoryInventory)
   }
 
@@ -2109,145 +2256,713 @@ export async function handleDeleteAdminDiamond(req, res, admin, diamondId) {
   return json(res, 200, { success: true, message: `Diamond ${existing.sku} soft-deleted successfully.` })
 }
 
-export async function handleBatchDeleteAdminDiamonds(req, res, admin) {
-  if (!admin) return json(res, 401, { error: 'Admin authorization required.' })
-  if (admin.permissions && admin.permissions.can_manage_inventory === false) {
-    return json(res, 403, { error: 'Inventory management permission required.' })
+function checkBulkRoleAuthorization(res, admin, action) {
+  if (!admin) {
+    json(res, 401, { error: 'Admin authorization required.' })
+    return false
   }
-
-  const body = await bodyJson(req).catch(() => ({}))
-  const deleteAll = body.all === true
-  const rawIds = Array.isArray(body.ids)
-    ? Array.from(new Set(body.ids.map(id => String(id || '').trim()).filter(id => /^[a-zA-Z0-9._-]+$/.test(id))))
-    : []
-
-  if (!deleteAll && rawIds.length === 0) {
-    return json(res, 400, { error: 'Provide { ids: [...] } or { all: true }.' })
+  if (action === 'bulk_status_update') {
+    if (admin.permissions && admin.permissions.can_manage_inventory === false) {
+      json(res, 403, { error: 'Inventory management permission required.' })
+      return false
+    }
+    return true
   }
+  if (!hasBulkPricePrivilege(admin)) {
+    json(res, 403, {
+      error: 'Only Super Admin and Admin roles can perform bulk price, discount, delete, unlock, or undo actions.',
+    })
+    return false
+  }
+  return true
+}
 
-  const now = new Date().toISOString()
-  const deletedBy = admin.user?.id || null
-  const deletedKeys = new Set()
-  const deletedSkus = []
-  let dbAttemptFailed = false
+function buildBulkSummary(plan) {
+  const targetLabel =
+    plan.target === 'both' ? 'Customer & Dealer' : plan.target === 'dealer' ? 'Dealer' : 'Customer'
+  switch (plan.action) {
+    case 'bulk_price_update':
+      return `${plan.affectedCount} diamond(s) — ${targetLabel} price (${plan.operation})`
+    case 'bulk_discount_update':
+      return `${plan.affectedCount} diamond(s) — ${targetLabel} discount (${plan.operation})`
+    case 'bulk_status_update':
+      return `${plan.affectedCount} diamond(s) — set status to ${plan.operation}`
+    case 'bulk_soft_delete':
+      return `${plan.affectedCount} diamond(s) — soft-deleted`
+    case 'bulk_unlock':
+      return `${plan.affectedCount} diamond(s) — resumed Flomiz pricing/status sync`
+    default:
+      return `${plan.affectedCount} diamond(s)`
+  }
+}
 
-  // 1. Soft-delete in Supabase DB first (authoritative source when configured)
-  if (supabaseReady()) {
-    const patchPayload = JSON.stringify({
-      deleted_at: now,
-      deleted_by: deletedBy,
-      status: 'hidden',
-      updated_at: now,
+async function resolveBulkTargetDiamonds(selection) {
+  const mode = selection?.mode === 'filter' ? 'filter' : 'ids'
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+  if (mode === 'filter') {
+    const filter = selection?.filter || {}
+    const excludedSet = new Set(
+      Array.isArray(selection?.excludedIds)
+        ? selection.excludedIds.map(v => String(v || '').trim()).filter(Boolean)
+        : []
+    )
+
+    if (supabaseReady()) {
+      const query = `${buildAdminFilterQuery({
+        status: filter.status || 'all',
+        category: filter.category || 'all',
+        search: filter.search || '',
+      })}&limit=${MAX_BULK_BATCH_ROWS + 1}`
+
+      const rows = await db(query)
+      const safeRows = Array.isArray(rows) ? rows : []
+      const filtered = safeRows.filter(
+        r => !excludedSet.has(String(r.id || '')) && !excludedSet.has(String(r.sku || ''))
+      )
+      if (filtered.length > MAX_BULK_BATCH_ROWS) {
+        const err = new Error(`Selection matches more than the ${MAX_BULK_BATCH_ROWS}-row batch limit. Narrow your filters first.`)
+        err.statusCode = 400
+        throw err
+      }
+      return { rows: filtered, fromDb: true }
+    }
+
+    // In-memory resolution
+    let memRows = memoryInventory.filter(item => {
+      if (filter.status === 'deleted') {
+        if (!item.deletedAt && !item.deleted_at) return false
+      } else {
+        if (item.deletedAt || item.deleted_at) return false
+        if (filter.status && filter.status !== 'all' && item.status !== filter.status) return false
+      }
+      if (filter.category && filter.category !== 'all' && (item.category || 'Certified Diamonds') !== filter.category) {
+        return false
+      }
+      if (filter.search) {
+        const s = String(filter.search).toLowerCase()
+        const match =
+          item.sku?.toLowerCase().includes(s) ||
+          (item.certificateNumber || item.certificate_number)?.toLowerCase().includes(s) ||
+          item.shape?.toLowerCase().includes(s) ||
+          item.category?.toLowerCase().includes(s)
+        if (!match) return false
+      }
+      if (excludedSet.has(String(item.id || '')) || excludedSet.has(String(item.sku || ''))) {
+        return false
+      }
+      return true
     })
 
-    if (deleteAll) {
-      try {
-        const rows = await db('diamonds_inventory?deleted_at=is.null', {
-          method: 'PATCH',
-          headers: { Prefer: 'return=representation' },
-          body: patchPayload,
-        })
+    if (memRows.length > MAX_BULK_BATCH_ROWS) {
+      const err = new Error(`Selection matches more than the ${MAX_BULK_BATCH_ROWS}-row batch limit.`)
+      err.statusCode = 400
+      throw err
+    }
+    return { rows: memRows, fromDb: false }
+  }
+
+  // mode === 'ids'
+  const rawIds = Array.isArray(selection?.ids)
+    ? Array.from(new Set(selection.ids.map(v => String(v || '').trim()).filter(v => /^[a-zA-Z0-9._-]+$/.test(v))))
+    : []
+
+  if (rawIds.length === 0) {
+    const err = new Error('Select at least one diamond.')
+    err.statusCode = 400
+    throw err
+  }
+  if (rawIds.length > MAX_BULK_BATCH_ROWS) {
+    const err = new Error(`Selection (${rawIds.length} rows) exceeds maximum batch limit of ${MAX_BULK_BATCH_ROWS} rows.`)
+    err.statusCode = 400
+    throw err
+  }
+
+  if (supabaseReady()) {
+    const uuidIds = rawIds.filter(id => uuidRegex.test(id))
+    const skuIds = rawIds.filter(id => !uuidRegex.test(id))
+    const collected = new Map()
+
+    const fetchChunks = async (list, col, quote) => {
+      for (let i = 0; i < list.length; i += 50) {
+        const chunk = list.slice(i, i + 50)
+        const filterVals = chunk
+          .map(v => (quote ? `"${encodeURIComponent(v)}"` : encodeURIComponent(v)))
+          .join(',')
+        const rows = await db(`diamonds_inventory?${col}=in.(${filterVals})&select=*`)
         if (Array.isArray(rows)) {
           for (const r of rows) {
-            const key = String(r.sku || r.id || '')
-            if (key && !deletedKeys.has(key)) {
-              deletedKeys.add(key)
-              if (r.sku) deletedSkus.push(r.sku)
-            }
+            collected.set(String(r.id), r)
           }
         }
-      } catch (err) {
-        dbAttemptFailed = true
-        console.warn('DB batch soft delete (all) failed:', err.message)
-      }
-    } else {
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-      const uuidIds = rawIds.filter(id => uuidRegex.test(id))
-      const skuIds = rawIds.filter(id => !uuidRegex.test(id))
-
-      const patchChunks = async (list, column, quoteValues) => {
-        for (let i = 0; i < list.length; i += 50) {
-          const chunk = list.slice(i, i + 50)
-          const filterValues = chunk
-            .map(v => (quoteValues ? `"${encodeURIComponent(v)}"` : encodeURIComponent(v)))
-            .join(',')
-          const rows = await db(`diamonds_inventory?${column}=in.(${filterValues})&deleted_at=is.null`, {
-            method: 'PATCH',
-            headers: { Prefer: 'return=representation' },
-            body: patchPayload,
-          })
-          if (Array.isArray(rows)) {
-            for (const r of rows) {
-              const key = String(r.sku || r.id || '')
-              if (key && !deletedKeys.has(key)) {
-                deletedKeys.add(key)
-                if (r.sku) deletedSkus.push(r.sku)
-              }
-            }
-          }
-        }
-      }
-
-      try {
-        if (uuidIds.length > 0) await patchChunks(uuidIds, 'id', false)
-        if (skuIds.length > 0) await patchChunks(skuIds, 'sku', true)
-      } catch (err) {
-        dbAttemptFailed = true
-        console.warn('DB batch soft delete (ids) failed:', err.message)
       }
     }
+
+    if (uuidIds.length > 0) await fetchChunks(uuidIds, 'id', false)
+    if (skuIds.length > 0) await fetchChunks(skuIds, 'sku', true)
+    return { rows: Array.from(collected.values()), fromDb: true }
   }
 
-  // 2. Soft-delete matching items in memoryInventory
   const rawIdSet = new Set(rawIds)
-  const memTargets = deleteAll
-    ? memoryInventory.filter(i => !i.deletedAt && !i.deleted_at)
-    : memoryInventory.filter(i => !i.deletedAt && !i.deleted_at && (rawIdSet.has(String(i.id || '')) || rawIdSet.has(String(i.sku || ''))))
+  const memRows = memoryInventory.filter(
+    item => rawIdSet.has(String(item.id || '')) || rawIdSet.has(String(item.sku || ''))
+  )
+  return { rows: memRows, fromDb: false }
+}
 
-  for (const item of memTargets) {
-    item.deletedAt = now
-    item.deleted_at = now
-    item.deletedBy = deletedBy
-    item.status = 'hidden'
-    const key = String(item.sku || item.id || '')
-    if (key && !deletedKeys.has(key)) {
-      deletedKeys.add(key)
-      if (item.sku) deletedSkus.push(item.sku)
+function executeInMemoryBulkBatch(action, summary, planUpdates, actorUserId) {
+  const nowIso = new Date().toISOString()
+  const batchId = randomUUID()
+
+  // 1. Validate ALL target rows exist and timestamps match BEFORE modifying anything (all or nothing)
+  const matchedPairs = []
+  for (const patch of planUpdates) {
+    const target = memoryInventory.find(m => String(m.id || m.sku) === String(patch.id) || String(m.sku) === String(patch.id))
+    if (!target) {
+      const err = new Error(`Diamond ${patch.id} no longer exists.`)
+      err.statusCode = 400
+      throw err
     }
-  }
-
-  if (memTargets.length > 0 || deletedKeys.size > 0) {
-    saveLocalInventory(memoryInventory)
-  }
-
-  const count = deletedKeys.size
-  if (count === 0) {
-    if (dbAttemptFailed) {
-      return json(res, 500, { error: 'Failed to delete inventory from database.' })
+    const currentUpdated = target.updated_at || target.updatedAt || null
+    if (patch.expected_updated_at && currentUpdated && String(currentUpdated) !== String(patch.expected_updated_at)) {
+      const err = new Error(`Conflict: diamond ${target.sku} was modified after preview. Please run preview again.`)
+      err.statusCode = 409
+      throw err
     }
-    return json(res, 200, { success: true, deleted: 0, message: 'No matching active diamonds found.' })
+    matchedPairs.push({ target, patch })
   }
 
-  // Write audit log
-  if (supabaseReady()) {
-    try {
-      await db('audit_log', {
+  // 2. Apply atomically and capture snapshots
+  const changes = []
+  for (const { target, patch } of matchedPairs) {
+    const before = {
+      customer_price: target.customerPrice ?? target.price ?? 0,
+      customer_discount_price: target.customerDiscountPrice ?? null,
+      customer_discount_percent: target.customerDiscountPercent ?? null,
+      dealer_price: target.dealerPrice ?? target.wholesalePrice ?? 0,
+      dealer_discount_price: target.dealerDiscountPrice ?? null,
+      dealer_discount_percent: target.dealerDiscountPercent ?? null,
+      status: target.status || 'published',
+      deleted_at: target.deletedAt || target.deleted_at || null,
+      deleted_by: target.deletedBy || null,
+      price_locked: Boolean(target.priceLocked ?? target.price_locked),
+      status_locked: Boolean(target.statusLocked ?? target.status_locked),
+    }
+
+    if (action === 'bulk_soft_delete') {
+      target.deletedAt = nowIso
+      target.deleted_at = nowIso
+      target.deletedBy = actorUserId
+      target.status = 'hidden'
+      target.statusLocked = true
+      target.status_locked = true
+    } else if (action === 'bulk_unlock') {
+      target.priceLocked = false
+      target.price_locked = false
+      target.statusLocked = false
+      target.status_locked = false
+    } else if (action === 'bulk_status_update') {
+      target.status = patch.status
+      target.statusLocked = true
+      target.status_locked = true
+    } else if (action === 'bulk_price_update' || action === 'bulk_discount_update') {
+      if (patch.customer_price !== undefined) {
+        const val = Number(patch.customer_price)
+        target.customerPrice = val
+        target.price = val
+      }
+      if (patch.customer_discount_price !== undefined) {
+        target.customerDiscountPrice = patch.customer_discount_price != null ? Number(patch.customer_discount_price) : null
+      }
+      if (patch.customer_discount_percent !== undefined) {
+        target.customerDiscountPercent = patch.customer_discount_percent != null ? Number(patch.customer_discount_percent) : null
+      }
+      if (patch.dealer_price !== undefined) {
+        const val = Number(patch.dealer_price)
+        target.dealerPrice = val
+        target.wholesalePrice = val
+      }
+      if (patch.dealer_discount_price !== undefined) {
+        target.dealerDiscountPrice = patch.dealer_discount_price != null ? Number(patch.dealer_discount_price) : null
+      }
+      if (patch.dealer_discount_percent !== undefined) {
+        target.dealerDiscountPercent = patch.dealer_discount_percent != null ? Number(patch.dealer_discount_percent) : null
+      }
+      target.priceLocked = true
+      target.price_locked = true
+    }
+
+    target.updatedAt = nowIso
+    target.updated_at = nowIso
+
+    const after = {
+      customer_price: target.customerPrice ?? target.price ?? 0,
+      customer_discount_price: target.customerDiscountPrice ?? null,
+      customer_discount_percent: target.customerDiscountPercent ?? null,
+      dealer_price: target.dealerPrice ?? target.wholesalePrice ?? 0,
+      dealer_discount_price: target.dealerDiscountPrice ?? null,
+      dealer_discount_percent: target.dealerDiscountPercent ?? null,
+      status: target.status,
+      deleted_at: target.deletedAt || null,
+      deleted_by: target.deletedBy || null,
+      price_locked: Boolean(target.priceLocked),
+      status_locked: Boolean(target.statusLocked),
+    }
+
+    changes.push({ id: String(target.id || target.sku), sku: target.sku, before, after })
+  }
+
+  saveLocalInventory(memoryInventory)
+
+  const batch = {
+    id: batchId,
+    actorUserId,
+    action,
+    summary,
+    affectedCount: changes.length,
+    changes,
+    createdAt: nowIso,
+    undoneAt: null,
+    undoneBy: null,
+  }
+  memoryBulkBatches.unshift(batch)
+  if (memoryBulkBatches.length > 50) memoryBulkBatches.length = 50
+  return { batch_id: batchId, affected_count: changes.length, created_at: nowIso }
+}
+
+function syncMemoryFromBulkPlan(action, planUpdates, timestampIso, actorUserId) {
+  let touched = false
+  for (const patch of planUpdates) {
+    const item = memoryInventory.find(m => String(m.id || '') === String(patch.id) || String(m.sku) === String(patch.id))
+    if (!item) continue
+    touched = true
+    if (action === 'bulk_soft_delete') {
+      item.deletedAt = timestampIso
+      item.deleted_at = timestampIso
+      item.deletedBy = actorUserId
+      item.status = 'hidden'
+      item.statusLocked = true
+      item.status_locked = true
+    } else if (action === 'bulk_unlock') {
+      item.priceLocked = false
+      item.price_locked = false
+      item.statusLocked = false
+      item.status_locked = false
+    } else if (action === 'bulk_status_update') {
+      item.status = patch.status
+      item.statusLocked = true
+      item.status_locked = true
+    } else {
+      if (patch.customer_price !== undefined) {
+        item.customerPrice = Number(patch.customer_price)
+        item.price = Number(patch.customer_price)
+      }
+      if (patch.customer_discount_price !== undefined) {
+        item.customerDiscountPrice = patch.customer_discount_price != null ? Number(patch.customer_discount_price) : null
+      }
+      if (patch.customer_discount_percent !== undefined) {
+        item.customerDiscountPercent = patch.customer_discount_percent != null ? Number(patch.customer_discount_percent) : null
+      }
+      if (patch.dealer_price !== undefined) {
+        item.dealerPrice = Number(patch.dealer_price)
+        item.wholesalePrice = Number(patch.dealer_price)
+      }
+      if (patch.dealer_discount_price !== undefined) {
+        item.dealerDiscountPrice = patch.dealer_discount_price != null ? Number(patch.dealer_discount_price) : null
+      }
+      if (patch.dealer_discount_percent !== undefined) {
+        item.dealerDiscountPercent = patch.dealer_discount_percent != null ? Number(patch.dealer_discount_percent) : null
+      }
+      item.priceLocked = true
+      item.price_locked = true
+    }
+    item.updatedAt = timestampIso
+    item.updated_at = timestampIso
+  }
+  if (touched) saveLocalInventory(memoryInventory)
+}
+
+export async function handleBulkPreviewAdminDiamonds(req, res, admin) {
+  const input = await bodyJson(req).catch(() => ({}))
+  const action = String(input?.action || '').trim()
+
+  if (!checkBulkRoleAuthorization(res, admin, action)) return
+
+  try {
+    const { rows } = await resolveBulkTargetDiamonds(input.selection)
+    const plan = computeBulkInventoryPlan(rows, input)
+    if (plan.statusCode && !plan.valid && !plan.previewRows) {
+      return json(res, plan.statusCode, { error: plan.error })
+    }
+    const previewToken = createBulkPreviewToken(plan, input)
+    return json(res, 200, {
+      valid: plan.valid,
+      canApply: plan.canApply,
+      action: plan.action,
+      target: plan.target,
+      operation: plan.operation,
+      roundToNearestDollar: plan.roundToNearestDollar,
+      affectedCount: plan.affectedCount,
+      skippedCount: plan.skippedCount,
+      errorCount: plan.errorCount,
+      warningCount: plan.warningCount,
+      previewRows: plan.previewRows,
+      skipped: plan.skipped,
+      errors: plan.errors,
+      warnings: plan.warnings,
+      summary: buildBulkSummary(plan),
+      previewToken,
+    })
+  } catch (err) {
+    return json(res, err.statusCode || 400, { error: err.message || 'Unable to compute bulk preview.' })
+  }
+}
+
+export async function handleBulkApplyAdminDiamonds(req, res, admin) {
+  const input = await bodyJson(req).catch(() => ({}))
+  const action = String(input?.action || '').trim()
+
+  if (action === 'bulk_undo') {
+    return json(res, 400, { error: 'Undo must be called via /api/admin/diamonds/bulk-undo.' })
+  }
+  if (action === 'bulk_soft_delete') {
+    return json(res, 400, { error: 'Bulk delete must be called via /api/admin/diamonds/bulk-delete with confirmation.' })
+  }
+  if (!checkBulkRoleAuthorization(res, admin, action)) return
+
+  // Cryptographic preview token check — enforces that apply only executes an active, verified preview
+  const tokenCheck = verifyAndExtractBulkPreviewToken(input.previewToken)
+  if (!tokenCheck.valid) {
+    return json(res, 400, { error: tokenCheck.error })
+  }
+  const previewPayload = tokenCheck.payload
+
+  // Snapshot map of expected_updated_at from the preview
+  const snapshotExpectedMap = new Map()
+  for (const s of previewPayload.snapshot) {
+    if (!s.expected_updated_at || String(s.expected_updated_at).trim() === '') {
+      return json(res, 400, {
+        error: `Diamond ${s.sku || s.id} has no valid expected_updated_at in the preview snapshot.`,
+      })
+    }
+    snapshotExpectedMap.set(s.id, s.expected_updated_at)
+  }
+
+  try {
+    const { rows, fromDb } = await resolveBulkTargetDiamonds(input.selection)
+    const plan = computeBulkInventoryPlan(rows, input)
+
+    if (!plan.valid || plan.errorCount > 0) {
+      return json(res, 400, {
+        error: plan.error || plan.errors?.[0]?.reason || 'Validation failed. No rows were updated.',
+        errors: plan.errors,
+        errorCount: plan.errorCount,
+      })
+    }
+    if (plan.affectedCount === 0) {
+      return json(res, 400, { error: 'No eligible active diamonds to update.', skipped: plan.skipped })
+    }
+
+    // Verify current database/memory rows against the preview snapshot
+    const conflictSkus = []
+    for (const r of rows) {
+      const expected = snapshotExpectedMap.get(r.id)
+      if (!expected) {
+        conflictSkus.push(r.sku || r.id)
+        continue
+      }
+      const currentUpdated = r.updated_at || r.updatedAt
+      if (!currentUpdated || String(currentUpdated) !== String(expected)) {
+        conflictSkus.push(r.sku || r.id)
+      }
+    }
+
+    if (conflictSkus.length > 0 || rows.length !== previewPayload.snapshot.length) {
+      return json(res, 409, {
+        error: `Data changed since preview: diamond(s) ${conflictSkus.slice(0, 10).join(', ')}${conflictSkus.length > 10 ? '…' : ''} were modified. Please preview again before applying.`,
+        dataChanged: true,
+        conflictSkus,
+      })
+    }
+
+    // Attach exact preview snapshot timestamps to plan.updates to protect the database RPC
+    for (const upd of plan.updates) {
+      const snapExpected = snapshotExpectedMap.get(upd.id)
+      if (!snapExpected) {
+        return json(res, 400, { error: `Update row ${upd.sku || upd.id} missing expected_updated_at from preview snapshot.` })
+      }
+      upd.expected_updated_at = snapExpected
+    }
+
+    const summary = buildBulkSummary(plan)
+    let rpcResult
+
+    if (fromDb && supabaseReady()) {
+      rpcResult = await db('rpc/apply_diamond_bulk_batch', {
         method: 'POST',
-        headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({
-          actor_user_id: admin?.user?.id || 'admin',
-          action: 'diamonds_batch_deleted',
-          entity_type: 'diamond',
-          entity_id: 'batch',
-          metadata: { count, deleteAll, skus: deletedSkus.slice(0, 50) },
+          p_actor_user_id: admin.user?.id || null,
+          p_action: action,
+          p_summary: summary,
+          p_updates: plan.updates,
         }),
       })
-    } catch (auditErr) {
-      console.warn('Audit log write error:', auditErr.message)
+      syncMemoryFromBulkPlan(action, plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+    } else {
+      rpcResult = executeInMemoryBulkBatch(action, summary, plan.updates, admin.user?.id || null)
+    }
+
+    return json(res, 200, {
+      success: true,
+      batchId: rpcResult?.batch_id,
+      affectedCount: rpcResult?.affected_count ?? plan.affectedCount,
+      createdAt: rpcResult?.created_at || null,
+      summary,
+      warningCount: plan.warningCount,
+      warnings: plan.warnings,
+      message: `${summary} applied atomically.`,
+    })
+  } catch (err) {
+    const msg = err.message || 'Bulk update failed.'
+    const code = err.statusCode || (msg.includes('Conflict') || msg.includes('modified after preview') ? 409 : 400)
+    return json(res, code, { error: msg })
+  }
+}
+
+export async function handleBulkDeleteAdminDiamonds(req, res, admin) {
+  if (!checkBulkRoleAuthorization(res, admin, 'bulk_soft_delete')) return
+
+  const input = await bodyJson(req).catch(() => ({}))
+  const selection = input?.selection
+  if (!selection) {
+    return json(res, 400, { error: 'Selection payload is required.' })
+  }
+
+  // Cryptographic preview token check
+  const tokenCheck = verifyAndExtractBulkPreviewToken(input.previewToken)
+  if (!tokenCheck.valid) {
+    return json(res, 400, { error: tokenCheck.error })
+  }
+  const previewPayload = tokenCheck.payload
+
+  const snapshotExpectedMap = new Map()
+  for (const s of previewPayload.snapshot) {
+    if (!s.expected_updated_at || String(s.expected_updated_at).trim() === '') {
+      return json(res, 400, {
+        error: `Diamond ${s.sku || s.id} has no valid expected_updated_at in the preview snapshot.`,
+      })
+    }
+    snapshotExpectedMap.set(s.id, s.expected_updated_at)
+  }
+
+  try {
+    const { rows, fromDb } = await resolveBulkTargetDiamonds(selection)
+
+    const conflictSkus = []
+    for (const r of rows) {
+      const expected = snapshotExpectedMap.get(r.id)
+      if (!expected || String(r.updated_at || r.updatedAt) !== String(expected)) {
+        conflictSkus.push(r.sku || r.id)
+      }
+    }
+    if (conflictSkus.length > 0 || rows.length !== previewPayload.snapshot.length) {
+      return json(res, 409, {
+        error: `Data changed since preview: diamond(s) ${conflictSkus.slice(0, 10).join(', ')}${conflictSkus.length > 10 ? '…' : ''} were modified. Please preview again before applying.`,
+        dataChanged: true,
+        conflictSkus,
+      })
+    }
+
+    const plan = computeBulkInventoryPlan(rows, { action: 'bulk_soft_delete' })
+
+    if (!plan.valid) {
+      return json(res, 400, { error: plan.error || 'Bulk delete validation failed.', errors: plan.errors })
+    }
+    if (plan.affectedCount === 0) {
+      return json(res, 400, { error: 'No eligible active diamonds matched your selection.', skipped: plan.skipped })
+    }
+
+    // Attach preview snapshot timestamps
+    for (const upd of plan.updates) {
+      const snapExpected = snapshotExpectedMap.get(upd.id)
+      if (!snapExpected) {
+        return json(res, 400, { error: `Update row ${upd.sku || upd.id} missing expected_updated_at from preview snapshot.` })
+      }
+      upd.expected_updated_at = snapExpected
+    }
+
+    // Require strong typed confirmation: either exact "DELETE" or exact count string
+    const confirmation = String(input.confirmation || '').trim()
+    if (confirmation !== 'DELETE' && confirmation !== String(plan.affectedCount)) {
+      return json(res, 400, {
+        error: `Confirmation required: type DELETE or ${plan.affectedCount} to soft-delete ${plan.affectedCount} diamond(s).`,
+      })
+    }
+
+    const summary = buildBulkSummary(plan)
+    let rpcResult
+
+    if (fromDb && supabaseReady()) {
+      rpcResult = await db('rpc/apply_diamond_bulk_batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          p_actor_user_id: admin.user?.id || null,
+          p_action: 'bulk_soft_delete',
+          p_summary: summary,
+          p_updates: plan.updates,
+        }),
+      })
+      syncMemoryFromBulkPlan('bulk_soft_delete', plan.updates, rpcResult?.created_at || new Date().toISOString(), admin.user?.id || null)
+    } else {
+      rpcResult = executeInMemoryBulkBatch('bulk_soft_delete', summary, plan.updates, admin.user?.id || null)
+    }
+
+    return json(res, 200, {
+      success: true,
+      batchId: rpcResult?.batch_id,
+      deleted: rpcResult?.affected_count ?? plan.affectedCount,
+      affectedCount: rpcResult?.affected_count ?? plan.affectedCount,
+      createdAt: rpcResult?.created_at || null,
+      summary,
+      message: `${rpcResult?.affected_count ?? plan.affectedCount} diamond(s) moved to Deleted Stones.`,
+    })
+  } catch (err) {
+    const msg = err.message || 'Bulk soft delete failed.'
+    const code = err.statusCode || (msg.includes('Conflict') || msg.includes('modified after preview') ? 409 : 400)
+    return json(res, code, { error: msg })
+  }
+}
+
+export async function handleBulkUndoAdminDiamonds(req, res, admin) {
+  if (!checkBulkRoleAuthorization(res, admin, 'bulk_undo')) return
+
+  const input = await bodyJson(req).catch(() => ({}))
+  const batchId = String(input?.batchId || '').trim()
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) {
+    return json(res, 400, { error: 'Valid batchId UUID is required.' })
+  }
+
+  if (supabaseReady()) {
+    try {
+      const rpcResult = await db('rpc/undo_diamond_bulk_batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          p_actor_user_id: admin.user?.id || null,
+          p_batch_id: batchId,
+        }),
+      })
+      // Keep memory mirror aligned if any matching items exist locally
+      return json(res, 200, {
+        success: true,
+        batchId: rpcResult?.batch_id || batchId,
+        restoredCount: rpcResult?.restored_count ?? 0,
+        message: `Undo completed: restored ${rpcResult?.restored_count ?? 0} diamond(s).`,
+      })
+    } catch (err) {
+      const msg = err.message || 'Undo failed.'
+      const code = msg.includes('Undo blocked') || msg.includes('modified') || msg.includes('already been undone') ? 409 : 400
+      return json(res, code, { error: msg })
     }
   }
 
-  return json(res, 200, { success: true, deleted: count, message: `${count} diamond(s) soft-deleted successfully.` })
+  // In-memory atomic undo simulation
+  const batch = memoryBulkBatches.find(b => b.id === batchId)
+  if (!batch) {
+    return json(res, 404, { error: `Bulk batch ${batchId} not found.` })
+  }
+  if (batch.undoneAt) {
+    return json(res, 409, { error: 'This bulk action has already been undone.' })
+  }
+
+  const changedSkus = []
+  const targets = []
+  for (const ch of batch.changes) {
+    const item = memoryInventory.find(m => String(m.id || m.sku) === String(ch.id) || String(m.sku) === String(ch.sku))
+    if (!item) {
+      return json(res, 409, { error: `Undo blocked: diamond ${ch.sku} no longer exists.` })
+    }
+    const currentUpdated = item.updated_at || item.updatedAt
+    if (String(currentUpdated) !== String(batch.createdAt)) {
+      changedSkus.push(item.sku || ch.sku)
+    }
+    targets.push({ item, before: ch.before })
+  }
+
+  if (changedSkus.length > 0) {
+    return json(res, 409, {
+      error: `Undo blocked: the following diamond(s) were modified after this batch: ${changedSkus.join(', ')}`,
+      changedSkus,
+    })
+  }
+
+  const nowIso = new Date().toISOString()
+  for (const { item, before } of targets) {
+    item.customerPrice = before.customer_price
+    item.price = before.customer_price
+    item.customerDiscountPrice = before.customer_discount_price
+    item.customerDiscountPercent = before.customer_discount_percent
+    item.dealerPrice = before.dealer_price
+    item.wholesalePrice = before.dealer_price
+    item.dealerDiscountPrice = before.dealer_discount_price
+    item.dealerDiscountPercent = before.dealer_discount_percent
+    item.status = before.status
+    item.deletedAt = before.deleted_at
+    item.deleted_at = before.deleted_at
+    item.deletedBy = before.deleted_by
+    item.priceLocked = Boolean(before.price_locked)
+    item.price_locked = Boolean(before.price_locked)
+    item.statusLocked = Boolean(before.status_locked)
+    item.status_locked = Boolean(before.status_locked)
+    item.updatedAt = nowIso
+    item.updated_at = nowIso
+  }
+
+  batch.undoneAt = nowIso
+  batch.undoneBy = admin.user?.id || null
+  saveLocalInventory(memoryInventory)
+
+  return json(res, 200, {
+    success: true,
+    batchId: batch.id,
+    restoredCount: targets.length,
+    message: `Undo completed: restored ${targets.length} diamond(s).`,
+  })
+}
+
+export async function handleGetBulkBatches(req, res, admin) {
+  if (!checkBulkRoleAuthorization(res, admin, 'bulk_undo')) return
+
+  if (supabaseReady()) {
+    try {
+      const rows = await db(
+        'diamond_bulk_batches?select=id,actor_user_id,action,summary,affected_count,undone_at,created_at&order=created_at.desc&limit=10'
+      )
+      const batches = Array.isArray(rows)
+        ? rows.map(r => ({
+            id: r.id,
+            action: r.action,
+            summary: r.summary,
+            affectedCount: r.affected_count,
+            undoneAt: r.undone_at,
+            createdAt: r.created_at,
+          }))
+        : []
+      return json(res, 200, { batches })
+    } catch (err) {
+      console.warn('Fetch bulk batches failed:', err.message)
+    }
+  }
+
+  return json(res, 200, {
+    batches: memoryBulkBatches.slice(0, 10).map(b => ({
+      id: b.id,
+      action: b.action,
+      summary: b.summary,
+      affectedCount: b.affectedCount,
+      undoneAt: b.undoneAt,
+      createdAt: b.createdAt,
+    })),
+  })
 }
 
 export async function handleRestoreAdminDiamond(req, res, admin, diamondId) {
@@ -2368,31 +3083,59 @@ export async function handleBatchPublishAdminDiamonds(req, res, admin) {
   return json(res, 200, { success: true, message: 'All pending diamonds have been published to the live website.' })
 }
 
-export async function handleSyncFlomizToStaging(req, res, admin) {
+export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomizData = null) {
   if (!admin) return json(res, 401, { error: 'Admin authorization required.' })
-  if (!isFlomizConfigured()) {
+  if (!preFetchedFlomizData && !isFlomizConfigured()) {
     return json(res, 503, { error: 'Flomiz API key or domain is not configured yet. Set FLOMIZ_API_KEY and FLOMIZ_BASE_URL.' })
   }
 
-  const flomizData = await syncFlomizCatalog(1, 100, true)
+  const reqBody = await bodyJson(req).catch(() => ({}))
+
+  // Pull full unpaginated snapshot (Page and PerPage omitted)
+  const flomizData = preFetchedFlomizData || (await syncFlomizCatalog(null, null, true))
   if (!flomizData || !Array.isArray(flomizData.items)) {
     return json(res, 502, {
       error: 'Unable to fetch diamonds from Flomiz API at this moment. Ensure server outbound domain or IP is registered in Flomiz Origin Allowlist.',
     })
   }
 
-  // Prevent resurrecting soft-deleted items
+  // Safety valve 1: If incoming snapshot is empty, abort immediately and change nothing.
+  if (flomizData.items.length === 0) {
+    return json(res, 422, {
+      aborted: true,
+      reason: 'empty_snapshot',
+      error: 'Flomiz sync aborted: incoming catalog snapshot is completely empty (0 diamonds). No changes were made to protect inventory from accidental bulk removal.',
+      requiresConfirmation: true,
+    })
+  }
+
+  // Load existing inventory state from DB (if ready) and memory to preserve locks & soft-deletes
   const deletedSkus = new Set()
+  const existingBySku = new Map()
+
   for (const mem of memoryInventory) {
     if (mem.deletedAt || mem.deleted_at) {
       deletedSkus.add(mem.sku)
+    } else if (mem.sku) {
+      existingBySku.set(mem.sku, mem)
     }
   }
+
   if (supabaseReady()) {
     try {
-      const delRows = await db('diamonds_inventory?deleted_at=not.is.null&select=sku')
-      if (Array.isArray(delRows)) {
-        for (const r of delRows) if (r.sku) deletedSkus.add(r.sku)
+      const dbExistingRows = await db(
+        'diamonds_inventory?select=id,sku,status,source,deleted_at,price_locked,status_locked,customer_price,customer_discount_price,customer_discount_percent,dealer_price,dealer_discount_price,dealer_discount_percent'
+      )
+      if (Array.isArray(dbExistingRows)) {
+        for (const r of dbExistingRows) {
+          if (!r.sku) continue
+          if (r.deleted_at) {
+            deletedSkus.add(r.sku)
+            existingBySku.delete(r.sku)
+          } else {
+            existingBySku.set(r.sku, r)
+          }
+        }
       }
     } catch {
       // ignore
@@ -2400,8 +3143,15 @@ export async function handleSyncFlomizToStaging(req, res, admin) {
   }
 
   let skippedDeletedCount = 0
+  let skippedPriceLockedCount = 0
+  let skippedStatusLockedCount = 0
+  let soldOrMissingHiddenCount = 0
+
+  const flomizAllSkus = new Set()
   const syncableFlomizItems = []
+
   for (const item of flomizData.items) {
+    if (item.sku) flomizAllSkus.add(item.sku)
     if (deletedSkus.has(item.sku)) {
       skippedDeletedCount++
     } else {
@@ -2409,67 +3159,391 @@ export async function handleSyncFlomizToStaging(req, res, admin) {
     }
   }
 
-  const dbRows = syncableFlomizItems.map(item => ({
-    sku: item.sku,
-    category: item.category || 'Certified Diamonds',
-    shape: item.shape,
-    carat: item.carat,
-    color: item.color,
-    clarity: item.clarity,
-    cut: item.cut,
-    polish: item.polish,
-    symmetry: item.symmetry,
-    fluorescence: item.fluorescence,
-    lab: item.lab,
-    certificate_number: item.certificateNumber,
-    customer_price: item.customerPrice || item.price || 0,
-    dealer_price: item.dealerPrice || item.wholesalePrice || 0,
-    measurements: item.measurements,
-    image_url: item.imageUrl,
-    video_url: item.videoUrl,
-    status: 'pending_review',
-    source: 'flomiz_api',
-    updated_at: new Date().toISOString(),
-  }))
+  // Count active Flomiz stones in existing inventory
+  let activeFlomizCount = 0
+  for (const [, existing] of existingBySku.entries()) {
+    const isFlomiz = existing.source === 'flomiz_api'
+    const isActive = existing.status !== 'hidden' && !existing.deleted_at && !existing.deletedAt
+    if (isFlomiz && isActive) {
+      activeFlomizCount++
+    }
+  }
 
-  if (supabaseReady()) {
-    try {
-      await db('diamonds_inventory', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates' },
-        body: JSON.stringify(dbRows),
+  // Pre-calculate stones missing from a complete snapshot
+  const isCompleteSnapshot = !flomizData.pageContext || Number(flomizData.pageContext.TotalPage || 1) <= 1
+  const missingFlomizSkus = []
+
+  if (isCompleteSnapshot) {
+    for (const [sku, existing] of existingBySku.entries()) {
+      const isFlomiz = existing.source === 'flomiz_api'
+      const isActive = existing.status !== 'hidden' && !existing.deleted_at && !existing.deletedAt
+      if (isFlomiz && isActive && !flomizAllSkus.has(sku)) {
+        missingFlomizSkus.push(sku)
+      }
+    }
+  }
+
+  // Safety valve 2: If > 10% of active stones would be hidden, abort and change nothing unless admin confirmed.
+  const parsedUrl = new URL(req?.url || '', 'http://localhost')
+  const isConfirmedByAdmin = Boolean(
+    reqBody?.confirm_high_removal ||
+    reqBody?.confirmThresholdOverride ||
+    parsedUrl.searchParams.get('confirm_high_removal') === 'true'
+  )
+
+  // Only super_admin and admin can confirm high removal
+  if (isConfirmedByAdmin) {
+    const role = admin?.role || admin?.user?.role
+    if (role !== 'super_admin' && role !== 'admin') {
+      return json(res, 403, {
+        error: 'Forbidden: only Super Administrators and Administrators can override the 10% removal safety limit.',
       })
+    }
+  }
+
+  const missingPercent = activeFlomizCount > 0 ? (missingFlomizSkus.length / activeFlomizCount) * 100 : 0
+  const thresholdExceeded = activeFlomizCount > 0 && missingFlomizSkus.length > Math.ceil(activeFlomizCount * 0.10)
+
+  if (thresholdExceeded && !isConfirmedByAdmin) {
+    if (supabaseReady()) {
+      try {
+        await db('audit_log', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            actor_user_id: admin?.user?.id || null,
+            action: 'flomiz_sync_aborted',
+            entity_type: 'sync',
+            entity_id: null,
+            metadata: {
+              reason: 'missing_threshold_exceeded',
+              activeFlomizCount,
+              missingCount: missingFlomizSkus.length,
+              missingPercent: Math.round(missingPercent),
+              triggered_by: admin?.user?.email || 'admin',
+            },
+          }),
+        })
+      } catch (err) {
+        console.warn('Audit log write error:', err.message)
+      }
+    }
+
+    sendEmailNotification({
+      to: process.env.ADMIN_ALERT_EMAIL || 'sales@heymandiamond.com',
+      subject: '⚠️ Flomiz Inventory Sync Aborted — Safety Valve Triggered',
+      text: `Flomiz Sync was aborted by the safety valve.\n\n${missingFlomizSkus.length} of ${activeFlomizCount} (${Math.round(missingPercent)}%) active diamonds are missing from the latest Flomiz feed and would be hidden.\n\nNo changes were made to database or memory.\nAn administrator must review and confirm in the Admin Portal to apply this removal.`,
+    }).catch(() => {})
+
+    return json(res, 422, {
+      aborted: true,
+      reason: 'missing_threshold_exceeded',
+      error: `Flomiz sync aborted: ${missingFlomizSkus.length} of ${activeFlomizCount} (${Math.round(missingPercent)}%) active Flomiz diamonds would be hidden, which exceeds the 10% safety limit. No changes were made to database or memory. Please review and confirm with an administrator before proceeding.`,
+      activeFlomizCount,
+      missingCount: missingFlomizSkus.length,
+      missingPercent: Math.round(missingPercent),
+      missingSkusPreview: missingFlomizSkus.slice(0, 20),
+      requiresConfirmation: true,
+    })
+  }
+
+  if (thresholdExceeded && isConfirmedByAdmin && supabaseReady()) {
+    try {
+      await db('audit_log', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          actor_user_id: admin?.user?.id || null,
+          action: 'flomiz_sync_override',
+          entity_type: 'sync',
+          entity_id: null,
+          metadata: {
+            confirmed_by: admin?.user?.email || 'admin',
+            hidden_missing_count: missingFlomizSkus.length,
+            active_count_before: activeFlomizCount,
+          },
+        }),
+      })
+    } catch (err) {
+      console.warn('Audit log write error:', err.message)
+    }
+  }
+
+  const nowIso = new Date().toISOString()
+  const clearedCustomerDiscountSkus = []
+  const clearedDealerDiscountSkus = []
+
+  const dbRows = syncableFlomizItems.map(item => {
+    const existing = existingBySku.get(item.sku)
+    const isPriceLocked = Boolean(existing?.price_locked ?? existing?.priceLocked)
+    const isStatusLocked = Boolean(existing?.status_locked ?? existing?.statusLocked)
+    const isSoldInFeed =
+      (item.productStatus && item.productStatus !== 'available') ||
+      (item.availableForSale !== undefined && item.availableForSale <= 0)
+
+    if (existing && isPriceLocked) {
+      skippedPriceLockedCount++
+    }
+    if (existing && isStatusLocked && !isSoldInFeed) {
+      skippedStatusLockedCount++
+    }
+    if (isSoldInFeed) {
+      soldOrMissingHiddenCount++
+    }
+
+    // Locks cover only price, discount, and status. Sold items are always hidden so sold stock isn't left live.
+    const nextStatus = isSoldInFeed
+      ? 'hidden'
+      : (isStatusLocked && existing?.status ? existing.status : 'pending_review')
+
+    const customerPrice = isPriceLocked && existing
+      ? Number(existing.customerPrice ?? existing.customer_price ?? existing.price ?? 0)
+      : (item.customerPrice || item.price || 0)
+
+    const dealerPrice = isPriceLocked && existing
+      ? Number(existing.dealerPrice ?? existing.dealer_price ?? existing.wholesalePrice ?? 0)
+      : (item.dealerPrice || item.wholesalePrice || 0)
+
+    let custDiscPrice = null
+    let custDiscPct = null
+    let dealerDiscPrice = null
+    let dealerDiscPct = null
+
+    if (isPriceLocked && existing) {
+      custDiscPrice = existing.customerDiscountPrice ?? existing.customer_discount_price ?? null
+      custDiscPct = existing.customerDiscountPercent ?? existing.customer_discount_percent ?? null
+      dealerDiscPrice = existing.dealerDiscountPrice ?? existing.dealer_discount_price ?? null
+      dealerDiscPct = existing.dealerDiscountPercent ?? existing.dealer_discount_percent ?? null
+    } else if (existing) {
+      const existingCustDiscPrice = Number(existing.customerDiscountPrice ?? existing.customer_discount_price ?? 0)
+      const existingCustDiscPct = Number(existing.customerDiscountPercent ?? existing.customer_discount_percent ?? 0)
+      const existingDealerDiscPrice = Number(existing.dealerDiscountPrice ?? existing.dealer_discount_price ?? 0)
+      const existingDealerDiscPct = Number(existing.dealerDiscountPercent ?? existing.dealer_discount_percent ?? 0)
+
+      // Customer discount: Keep % and recompute Disc $
+      if (existingCustDiscPct > 0 && existingCustDiscPct < 100 && customerPrice > 0) {
+        const newDiscPrice = Math.round(customerPrice * (100 - existingCustDiscPct)) / 100
+        if (newDiscPrice > 0 && newDiscPrice < customerPrice) {
+          custDiscPrice = newDiscPrice
+          custDiscPct = existingCustDiscPct
+        } else {
+          clearedCustomerDiscountSkus.push(item.sku)
+          custDiscPrice = null
+          custDiscPct = null
+        }
+      } else if (existingCustDiscPrice > 0 && customerPrice > 0) {
+        if (customerPrice <= existingCustDiscPrice) {
+          clearedCustomerDiscountSkus.push(item.sku)
+          custDiscPrice = null
+          custDiscPct = null
+        } else {
+          const computedPct = Math.round(((customerPrice - existingCustDiscPrice) / customerPrice) * 10000) / 100
+          if (computedPct > 0 && computedPct < 100) {
+            custDiscPrice = existingCustDiscPrice
+            custDiscPct = computedPct
+          } else {
+            clearedCustomerDiscountSkus.push(item.sku)
+            custDiscPrice = null
+            custDiscPct = null
+          }
+        }
+      }
+
+      // Dealer discount: Keep % and recompute Disc $
+      if (existingDealerDiscPct > 0 && existingDealerDiscPct < 100 && dealerPrice > 0) {
+        const newDealerDiscPrice = Math.round(dealerPrice * (100 - existingDealerDiscPct)) / 100
+        if (newDealerDiscPrice > 0 && newDealerDiscPrice < dealerPrice) {
+          dealerDiscPrice = newDealerDiscPrice
+          dealerDiscPct = existingDealerDiscPct
+        } else {
+          clearedDealerDiscountSkus.push(item.sku)
+          dealerDiscPrice = null
+          dealerDiscPct = null
+        }
+      } else if (existingDealerDiscPrice > 0 && dealerPrice > 0) {
+        if (dealerPrice <= existingDealerDiscPrice) {
+          clearedDealerDiscountSkus.push(item.sku)
+          dealerDiscPrice = null
+          dealerDiscPct = null
+        } else {
+          const computedDealerPct = Math.round(((dealerPrice - existingDealerDiscPrice) / dealerPrice) * 10000) / 100
+          if (computedDealerPct > 0 && computedDealerPct < 100) {
+            dealerDiscPrice = existingDealerDiscPrice
+            dealerDiscPct = computedDealerPct
+          } else {
+            clearedDealerDiscountSkus.push(item.sku)
+            dealerDiscPrice = null
+            dealerDiscPct = null
+          }
+        }
+      }
+    }
+
+    return {
+      sku: item.sku,
+      category: item.category || 'Certified Diamonds',
+      shape: item.shape,
+      carat: item.carat,
+      color: item.color,
+      clarity: item.clarity,
+      cut: item.cut,
+      polish: item.polish,
+      symmetry: item.symmetry,
+      fluorescence: item.fluorescence,
+      lab: item.lab,
+      certificate_number: item.certificateNumber,
+      customer_price: customerPrice,
+      customer_discount_price: custDiscPrice,
+      customer_discount_percent: custDiscPct,
+      dealer_price: dealerPrice,
+      dealer_discount_price: dealerDiscPrice,
+      dealer_discount_percent: dealerDiscPct,
+      measurements: item.measurements,
+      image_url: item.imageUrl,
+      video_url: item.videoUrl,
+      status: nextStatus,
+      source: 'flomiz_api',
+      price_locked: isPriceLocked,
+      status_locked: isStatusLocked,
+      updated_at: nowIso,
+    }
+  })
+
+  if (supabaseReady() && dbRows.length > 0) {
+    try {
+      for (let i = 0; i < dbRows.length; i += 200) {
+        const chunk = dbRows.slice(i, i + 200)
+        await db('diamonds_inventory?on_conflict=sku', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates' },
+          body: JSON.stringify(chunk),
+        })
+      }
     } catch (err) {
       console.warn('Flomiz staging insert to DB failed:', err.message)
     }
   }
 
-  // Also stage in local memoryInventory
+  // Handle Flomiz-sourced active stones missing from a complete snapshot (sold or removed on Flomiz).
+  // Locks do NOT prevent marking missing/sold Flomiz items hidden from the storefront, and never delete them.
+  if (missingFlomizSkus.length > 0) {
+    soldOrMissingHiddenCount += missingFlomizSkus.length
+    if (supabaseReady()) {
+      try {
+        for (let i = 0; i < missingFlomizSkus.length; i += 50) {
+          const chunk = missingFlomizSkus.slice(i, i + 50)
+          const filterVals = chunk.map(s => `"${encodeURIComponent(s)}"`).join(',')
+          await db(`diamonds_inventory?sku=in.(${filterVals})&deleted_at=is.null`, {
+            method: 'PATCH',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify({ status: 'hidden', updated_at: nowIso }),
+          })
+        }
+      } catch (err) {
+        console.warn('Marking missing Flomiz SKUs hidden in DB failed:', err.message)
+      }
+    }
+  }
+
+  // Also stage/update in local memoryInventory respecting locks & missing/sold handling
+  const missingSkuSet = new Set(missingFlomizSkus)
+  for (const mem of memoryInventory) {
+    if (!mem.deletedAt && !mem.deleted_at && missingSkuSet.has(mem.sku)) {
+      mem.status = 'hidden'
+      mem.updatedAt = nowIso
+      mem.updated_at = nowIso
+    }
+  }
+
   for (const row of dbRows) {
     const existing = memoryInventory.find(m => m.sku === row.sku)
     if (existing) {
       Object.assign(existing, {
         category: row.category,
+        shape: row.shape,
+        carat: row.carat,
+        color: row.color,
+        clarity: row.clarity,
+        cut: row.cut,
+        polish: row.polish,
+        symmetry: row.symmetry,
+        fluorescence: row.fluorescence,
+        lab: row.lab,
+        certificateNumber: row.certificate_number,
+        measurements: row.measurements,
+        imageUrl: row.image_url,
+        videoUrl: row.video_url,
         customerPrice: row.customer_price,
+        customerDiscountPrice: row.customer_discount_price,
+        customerDiscountPercent: row.customer_discount_percent,
         dealerPrice: row.dealer_price,
+        dealerDiscountPrice: row.dealer_discount_price,
+        dealerDiscountPercent: row.dealer_discount_percent,
         price: row.customer_price,
         wholesalePrice: row.dealer_price,
-        status: 'pending_review',
+        status: row.status,
+        priceLocked: row.price_locked,
+        price_locked: row.price_locked,
+        statusLocked: row.status_locked,
+        status_locked: row.status_locked,
+        updatedAt: nowIso,
+        updated_at: nowIso,
       })
     } else {
       memoryInventory.push({
-        ...row,
+        id: `flm-${row.sku}`,
+        sku: row.sku,
+        category: row.category,
+        shape: row.shape,
+        carat: row.carat,
+        color: row.color,
+        clarity: row.clarity,
+        cut: row.cut,
+        polish: row.polish,
+        symmetry: row.symmetry,
+        fluorescence: row.fluorescence,
+        lab: row.lab,
+        certificateNumber: row.certificate_number,
+        measurements: row.measurements,
+        imageUrl: row.image_url,
+        videoUrl: row.video_url,
+        customerPrice: row.customer_price,
+        customerDiscountPrice: row.customer_discount_price,
+        customerDiscountPercent: row.customer_discount_percent,
+        dealerPrice: row.dealer_price,
+        dealerDiscountPrice: row.dealer_discount_price,
+        dealerDiscountPercent: row.dealer_discount_percent,
         price: row.customer_price,
         wholesalePrice: row.dealer_price,
+        status: row.status,
+        source: row.source,
+        priceLocked: row.price_locked,
+        statusLocked: row.status_locked,
+        updatedAt: nowIso,
       })
     }
   }
+  saveLocalInventory(memoryInventory)
+
+  const notes = []
+  if (skippedPriceLockedCount > 0) notes.push(`${skippedPriceLockedCount} manual price(s) preserved (locked)`)
+  if (skippedStatusLockedCount > 0) notes.push(`${skippedStatusLockedCount} locked status(es) preserved`)
+  if (skippedDeletedCount > 0) notes.push(`${skippedDeletedCount} soft-deleted skipped`)
+  if (soldOrMissingHiddenCount > 0) notes.push(`${soldOrMissingHiddenCount} sold/missing from Flomiz hidden`)
+  const clearedTotal = clearedCustomerDiscountSkus.length + clearedDealerDiscountSkus.length
+  if (clearedTotal > 0) notes.push(`${clearedTotal} discount(s) cleared due to lower feed prices`)
 
   return json(res, 200, {
     success: true,
     count: dbRows.length,
     skippedDeletedCount,
-    message: `Successfully fetched ${dbRows.length} diamonds from Flomiz API into Staging (Pending Review).${skippedDeletedCount > 0 ? ` (${skippedDeletedCount} soft-deleted diamonds skipped).` : ''}`,
+    skippedPriceLockedCount,
+    skippedStatusLockedCount,
+    soldOrMissingHiddenCount,
+    clearedDiscountsCount: clearedTotal,
+    clearedCustomerDiscountSkus,
+    clearedDealerDiscountSkus,
+    message: `Synced ${dbRows.length} diamonds from Flomiz API.${notes.length > 0 ? ` (${notes.join('; ')}).` : ''}`,
   })
 }
 

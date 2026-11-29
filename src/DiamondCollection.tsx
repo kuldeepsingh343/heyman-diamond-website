@@ -228,7 +228,23 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
         }
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, items])
+
+  const closeMediaModal = () => {
+    setActiveMediaDiamond(null)
+    setDiamondGallery([])
+    setActiveGalleryIndex(0)
+    // Clear sku query parameter so category switching does not unexpectedly re-open the modal
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href)
+      if (url.searchParams.has('sku') || url.searchParams.has('diamond')) {
+        url.searchParams.delete('sku')
+        url.searchParams.delete('diamond')
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash)
+      }
+    }
+  }
 
   // ── Modal Accessibility: Focus Trapping, Escape Dismissal & Focus Restoration ──
   const lastFocusedElementRef = useRef<HTMLElement | null>(null)
@@ -349,21 +365,6 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
   }
 
   const hasAutoOpenedRef = useRef(false)
-
-  const closeMediaModal = () => {
-    setActiveMediaDiamond(null)
-    setDiamondGallery([])
-    setActiveGalleryIndex(0)
-    // Clear sku query parameter so category switching does not unexpectedly re-open the modal
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href)
-      if (url.searchParams.has('sku') || url.searchParams.has('diamond')) {
-        url.searchParams.delete('sku')
-        url.searchParams.delete('diamond')
-        window.history.replaceState({}, '', url.pathname + url.search + url.hash)
-      }
-    }
-  }
 
   // Fetch gallery media when active diamond modal opens
   useEffect(() => {

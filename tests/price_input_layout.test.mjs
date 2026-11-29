@@ -41,9 +41,11 @@ describe('Price Input Layout & CSS Alignment Verification', () => {
     assert.match(tsx, /aria-label="Dealer discount percent"/);
   });
 
-  it('ensures Actions column is sticky right and 4 action buttons are arranged in one horizontal line with no wrapping', () => {
-    assert.match(css, /\.diamonds-table\s+th:nth-child\(7\)[^{]*\{[^}]*position:\s*sticky/);
-    assert.match(css, /\.diamonds-table\s+td:nth-child\(7\)[^{]*\{[^}]*position:\s*sticky/);
+  it('ensures Actions column never overlaps Dealer Price or Status and action buttons stay aligned', () => {
+    const actionsRule = css.match(/\.diamonds-table\s+th:nth-child\(7\),\s*\.diamonds-table\s+td:nth-child\(7\)\s*\{([^}]*)\}/);
+    assert.ok(actionsRule, 'Actions column CSS rule must exist');
+    assert.match(actionsRule[1], /position:\s*static/);
+    assert.doesNotMatch(actionsRule[1], /position:\s*sticky/);
     assert.match(css, /\.diamond-row-actions\s*\{[^}]*display:\s*flex/);
     assert.match(css, /\.diamond-row-actions\s*\{[^}]*flex-wrap:\s*nowrap/);
   });
