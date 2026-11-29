@@ -43,6 +43,7 @@ import {
   handleDeleteAdminDiamond,
   handleRestoreAdminDiamond,
   handleBatchPublishAdminDiamonds,
+  handleBatchDeleteAdminDiamonds,
   handleSyncFlomizToStaging,
   handleTestFlomizConnection,
   handleUpdateFlomizConfig,
@@ -251,6 +252,9 @@ const server = createServer(async (req, res) => {
         }
         if (req.method === 'PATCH' && url.pathname === '/api/admin/diamonds/batch-publish') {
           return await handleBatchPublishAdminDiamonds(req, res, admin)
+        }
+        if (req.method === 'POST' && url.pathname === '/api/admin/diamonds/batch-delete') {
+          return await handleBatchDeleteAdminDiamonds(req, res, admin)
         }
         if (req.method === 'PATCH' && /^\/api\/admin\/diamonds\/[a-zA-Z0-9_-]+$/i.test(url.pathname)) {
           const id = url.pathname.split('/').pop()

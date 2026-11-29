@@ -1,5 +1,5 @@
 import './AuthPages.css'
-import { useState, useEffect, useRef, useCallback, Fragment } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, Fragment } from 'react'
 import type { FormEvent, ChangeEvent } from 'react'
 import { parseAuthStatusFromHash } from './routeUtils'
 import type { PromotionOffer } from './OffersHero'
@@ -569,6 +569,9 @@ export default function AuthPages({
   const [savedDiamondId, setSavedDiamondId] = useState<string | null>(null)
   const [inventoryActionMsg, setInventoryActionMsg] = useState<{ text: string; kind: 'info' | 'error' | 'success' } | null>(null)
   const [restoringDiamondId, setRestoringDiamondId] = useState<string | null>(null)
+  const [selectedDiamondIds, setSelectedDiamondIds] = useState<Set<string>>(new Set())
+  const [bulkDeleting, setBulkDeleting] = useState(false)
+  const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null)
   const [flomizBaseUrlInput, setFlomizBaseUrlInput] = useState('https://diamond.flomiz.com')
   const [flomizApiKeyInput, setFlomizApiKeyInput] = useState('')
   const [testingFlomiz, setTestingFlomiz] = useState(false)
@@ -978,6 +981,7 @@ export default function AuthPages({
         const data = await res.json()
         if (data && Array.isArray(data.items)) {
           setAdminDiamonds(sanitizeAdminDiamonds<AdminDiamond>(data.items))
+          setSelectedDiamondIds(new Set())
         }
       }
     } catch (err) {
@@ -1234,6 +1238,109 @@ export default function AuthPages({
     } catch (err) {
       console.warn('Delete diamond failed:', err)
       setInventoryActionMsg({ text: 'Network error deleting diamond.', kind: 'error' })
+    }
+  }
+
+  const filteredAdminDiamonds = useMemo(() => {
+    return adminDiamonds.filter((d) => {
+      if (diamondFilterCategory !== 'all' && d.category !== diamondFilterCategory) return false
+      if (diamondFilterStatus === 'deleted') {
+        if (!d.deletedAt) return false
+      } else {
+        if (d.deletedAt) return false
+        if (diamondFilterStatus !== 'all' && d.status !== diamondFilterStatus) return false
+      }
+      if (diamondSearch) {
+        const s = diamondSearch.toLowerCase()
+        return (
+          d.sku?.toLowerCase().includes(s) ||
+          d.certificateNumber?.toLowerCase().includes(s) ||
+          d.shape?.toLowerCase().includes(s) ||
+          d.category?.toLowerCase().includes(s)
+        )
+      }
+      return true
+    })
+  }, [adminDiamonds, diamondFilterCategory, diamondFilterStatus, diamondSearch])
+
+  const selectableVisibleKeys = useMemo(() => {
+    return filteredAdminDiamonds
+      .filter((d) => !d.deletedAt && Boolean(String(d.id || d.sku || '').trim()))
+      .map((d) => String(d.id || d.sku || '').trim())
+  }, [filteredAdminDiamonds])
+
+  const allVisibleSelected =
+    selectableVisibleKeys.length > 0 &&
+    selectableVisibleKeys.every((key) => selectedDiamondIds.has(key))
+
+  const someVisibleSelected = selectableVisibleKeys.some((key) => selectedDiamondIds.has(key))
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = someVisibleSelected && !allVisibleSelected
+    }
+  }, [someVisibleSelected, allVisibleSelected])
+
+  const handleToggleSelectDiamond = (key: string) => {
+    if (!key) return
+    setSelectedDiamondIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
+  }
+
+  const handleToggleSelectAllDiamonds = () => {
+    setSelectedDiamondIds((prev) => {
+      const next = new Set(prev)
+      if (allVisibleSelected) {
+        for (const key of selectableVisibleKeys) next.delete(key)
+      } else {
+        for (const key of selectableVisibleKeys) next.add(key)
+      }
+      return next
+    })
+  }
+
+  const handleBatchDeleteDiamonds = async (deleteAll = false) => {
+    const idsToDelete = Array.from(selectedDiamondIds)
+    if (!deleteAll && idsToDelete.length === 0) return
+
+    const confirmText = deleteAll
+      ? '⚠️ WARNING: Are you sure you want to delete the ENTIRE active diamond inventory?\nAll active diamonds will be hidden from the live storefront and moved to the "Deleted Stones" list.'
+      : `Are you sure you want to delete ${idsToDelete.length} selected diamond(s)?\nThey will be hidden from the live storefront and moved to the "Deleted Stones" list.`
+
+    if (!window.confirm(confirmText)) return
+
+    setBulkDeleting(true)
+    try {
+      const res = await authFetch('/api/admin/diamonds/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(deleteAll ? { all: true } : { ids: idsToDelete }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        const deletedCount = typeof data.deleted === 'number' ? data.deleted : (deleteAll ? adminDiamonds.length : idsToDelete.length)
+        setInventoryActionMsg({
+          text: `✓ ${deletedCount} diamond(s) moved to deleted stones. You can restore them anytime under the "Deleted Stones" filter.`,
+          kind: 'info',
+        })
+        setTimeout(() => setInventoryActionMsg(null), 6000)
+        setSelectedDiamondIds(new Set())
+        fetchAdminDiamonds()
+      } else {
+        setInventoryActionMsg({ text: data.error || 'Failed to delete selected diamonds.', kind: 'error' })
+      }
+    } catch (err) {
+      console.warn('Batch delete diamonds failed:', err)
+      setInventoryActionMsg({ text: 'Network error deleting inventory.', kind: 'error' })
+    } finally {
+      setBulkDeleting(false)
     }
   }
 
@@ -4898,10 +5005,21 @@ export default function AuthPages({
                         type="button"
                         className="sync-api-btn"
                         onClick={() => fetchAdminDiamonds()}
-                        disabled={loadingAdminDiamonds}
+                        disabled={loadingAdminDiamonds || bulkDeleting}
                       >
                         {loadingAdminDiamonds ? 'Refreshing…' : '🔄 Refresh List'}
                       </button>
+                      {diamondFilterStatus !== 'deleted' && adminDiamonds.some((d) => !d.deletedAt) && (
+                        <button
+                          type="button"
+                          className="bulk-delete-all-btn"
+                          onClick={() => handleBatchDeleteDiamonds(true)}
+                          disabled={bulkDeleting || loadingAdminDiamonds}
+                          title="Soft-delete all active diamonds in inventory"
+                        >
+                          {bulkDeleting ? 'Deleting…' : '🗑 Delete Entire Inventory'}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -4970,12 +5088,54 @@ export default function AuthPages({
                     </select>
                   </div>
 
+                  {/* Bulk Selection Bar */}
+                  {selectedDiamondIds.size > 0 && diamondFilterStatus !== 'deleted' && (
+                    <div className="diamonds-bulk-bar" role="region" aria-label="Bulk inventory actions">
+                      <span className="diamonds-bulk-count">
+                        <strong>{selectedDiamondIds.size}</strong> diamond{selectedDiamondIds.size === 1 ? '' : 's'} selected
+                      </span>
+                      <div className="diamonds-bulk-actions">
+                        <button
+                          type="button"
+                          className="bulk-delete-selected-btn"
+                          onClick={() => handleBatchDeleteDiamonds(false)}
+                          disabled={bulkDeleting}
+                        >
+                          {bulkDeleting ? 'Deleting…' : `🗑 Delete Selected (${selectedDiamondIds.size})`}
+                        </button>
+                        <button
+                          type="button"
+                          className="bulk-clear-selection-btn"
+                          onClick={() => setSelectedDiamondIds(new Set())}
+                          disabled={bulkDeleting}
+                        >
+                          Clear Selection
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Diamonds Table */}
                   <div className="diamonds-table-wrap">
                     <table className="diamonds-table">
                       <thead>
                         <tr>
-                          <th>Diamond / SKU</th>
+                          <th>
+                            <div className="diamond-select-header">
+                              {diamondFilterStatus !== 'deleted' && selectableVisibleKeys.length > 0 && (
+                                <input
+                                  ref={selectAllCheckboxRef}
+                                  type="checkbox"
+                                  className="diamond-select-checkbox"
+                                  checked={allVisibleSelected}
+                                  onChange={handleToggleSelectAllDiamonds}
+                                  aria-label="Select all visible diamonds"
+                                  title={allVisibleSelected ? 'Deselect all visible diamonds' : 'Select all visible diamonds'}
+                                />
+                              )}
+                              <span>Diamond / SKU</span>
+                            </div>
+                          </th>
                           <th>Specs</th>
                           <th>Category</th>
                           <th>Customer Price (List / Disc $ / %)</th>
@@ -4985,28 +5145,17 @@ export default function AuthPages({
                         </tr>
                       </thead>
                       <tbody>
-                        {adminDiamonds
-                          .filter((d) => {
-                            if (diamondFilterCategory !== 'all' && d.category !== diamondFilterCategory) return false
-                            if (diamondFilterStatus === 'deleted') {
-                              if (!d.deletedAt) return false
-                            } else {
-                              if (d.deletedAt) return false
-                              if (diamondFilterStatus !== 'all' && d.status !== diamondFilterStatus) return false
-                            }
-                            if (diamondSearch) {
-                              const s = diamondSearch.toLowerCase()
-                              return (
-                                d.sku?.toLowerCase().includes(s) ||
-                                d.certificateNumber?.toLowerCase().includes(s) ||
-                                d.shape?.toLowerCase().includes(s) ||
-                                d.category?.toLowerCase().includes(s)
-                              )
-                            }
-                            return true
-                          })
-                          .map((d) => {
+                        {filteredAdminDiamonds.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} style={{ textAlign: 'center', padding: '28px 16px', color: '#7b7669' }}>
+                              No diamonds match the current filter.
+                            </td>
+                          </tr>
+                        ) : (
+                        filteredAdminDiamonds.map((d) => {
                             const dId = String(d.id || '').trim()
+                            const selectionKey = String(d.id || d.sku || '').trim()
+                            const isSelected = Boolean(selectionKey && selectedDiamondIds.has(selectionKey))
                             const hasInvalidId = !dId
                             const draft = dId ? diamondDrafts[dId] : undefined
                             const rowCategory = draft?.category !== undefined ? draft.category : d.category
@@ -5123,10 +5272,19 @@ export default function AuthPages({
                             return (
                               <tr
                                 key={dId || d.sku}
-                                className={`${isDirty ? 'diamond-row--dirty' : ''} ${isDeleted ? 'diamond-row--deleted' : ''}`.trim()}
+                                className={`${isDirty ? 'diamond-row--dirty' : ''} ${isDeleted ? 'diamond-row--deleted' : ''} ${isSelected ? 'diamond-row--selected' : ''}`.trim()}
                               >
                                 <td className="diamond-sku-cell">
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                    {!isDeleted && selectionKey ? (
+                                      <input
+                                        type="checkbox"
+                                        className="diamond-select-checkbox"
+                                        checked={isSelected}
+                                        onChange={() => handleToggleSelectDiamond(selectionKey)}
+                                        aria-label={`Select diamond ${d.sku}`}
+                                      />
+                                    ) : null}
                                     <img
                                       src={getDiamondMedia(d).imageUrl}
                                       alt=""
@@ -5449,7 +5607,8 @@ export default function AuthPages({
                                 </td>
                               </tr>
                             )
-                          })}
+                          })
+                        )}
                       </tbody>
                     </table>
                   </div>

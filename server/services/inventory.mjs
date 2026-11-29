@@ -2109,6 +2109,147 @@ export async function handleDeleteAdminDiamond(req, res, admin, diamondId) {
   return json(res, 200, { success: true, message: `Diamond ${existing.sku} soft-deleted successfully.` })
 }
 
+export async function handleBatchDeleteAdminDiamonds(req, res, admin) {
+  if (!admin) return json(res, 401, { error: 'Admin authorization required.' })
+  if (admin.permissions && admin.permissions.can_manage_inventory === false) {
+    return json(res, 403, { error: 'Inventory management permission required.' })
+  }
+
+  const body = await bodyJson(req).catch(() => ({}))
+  const deleteAll = body.all === true
+  const rawIds = Array.isArray(body.ids)
+    ? Array.from(new Set(body.ids.map(id => String(id || '').trim()).filter(id => /^[a-zA-Z0-9._-]+$/.test(id))))
+    : []
+
+  if (!deleteAll && rawIds.length === 0) {
+    return json(res, 400, { error: 'Provide { ids: [...] } or { all: true }.' })
+  }
+
+  const now = new Date().toISOString()
+  const deletedBy = admin.user?.id || null
+  const deletedKeys = new Set()
+  const deletedSkus = []
+  let dbAttemptFailed = false
+
+  // 1. Soft-delete in Supabase DB first (authoritative source when configured)
+  if (supabaseReady()) {
+    const patchPayload = JSON.stringify({
+      deleted_at: now,
+      deleted_by: deletedBy,
+      status: 'hidden',
+      updated_at: now,
+    })
+
+    if (deleteAll) {
+      try {
+        const rows = await db('diamonds_inventory?deleted_at=is.null', {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: patchPayload,
+        })
+        if (Array.isArray(rows)) {
+          for (const r of rows) {
+            const key = String(r.sku || r.id || '')
+            if (key && !deletedKeys.has(key)) {
+              deletedKeys.add(key)
+              if (r.sku) deletedSkus.push(r.sku)
+            }
+          }
+        }
+      } catch (err) {
+        dbAttemptFailed = true
+        console.warn('DB batch soft delete (all) failed:', err.message)
+      }
+    } else {
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      const uuidIds = rawIds.filter(id => uuidRegex.test(id))
+      const skuIds = rawIds.filter(id => !uuidRegex.test(id))
+
+      const patchChunks = async (list, column, quoteValues) => {
+        for (let i = 0; i < list.length; i += 50) {
+          const chunk = list.slice(i, i + 50)
+          const filterValues = chunk
+            .map(v => (quoteValues ? `"${encodeURIComponent(v)}"` : encodeURIComponent(v)))
+            .join(',')
+          const rows = await db(`diamonds_inventory?${column}=in.(${filterValues})&deleted_at=is.null`, {
+            method: 'PATCH',
+            headers: { Prefer: 'return=representation' },
+            body: patchPayload,
+          })
+          if (Array.isArray(rows)) {
+            for (const r of rows) {
+              const key = String(r.sku || r.id || '')
+              if (key && !deletedKeys.has(key)) {
+                deletedKeys.add(key)
+                if (r.sku) deletedSkus.push(r.sku)
+              }
+            }
+          }
+        }
+      }
+
+      try {
+        if (uuidIds.length > 0) await patchChunks(uuidIds, 'id', false)
+        if (skuIds.length > 0) await patchChunks(skuIds, 'sku', true)
+      } catch (err) {
+        dbAttemptFailed = true
+        console.warn('DB batch soft delete (ids) failed:', err.message)
+      }
+    }
+  }
+
+  // 2. Soft-delete matching items in memoryInventory
+  const rawIdSet = new Set(rawIds)
+  const memTargets = deleteAll
+    ? memoryInventory.filter(i => !i.deletedAt && !i.deleted_at)
+    : memoryInventory.filter(i => !i.deletedAt && !i.deleted_at && (rawIdSet.has(String(i.id || '')) || rawIdSet.has(String(i.sku || ''))))
+
+  for (const item of memTargets) {
+    item.deletedAt = now
+    item.deleted_at = now
+    item.deletedBy = deletedBy
+    item.status = 'hidden'
+    const key = String(item.sku || item.id || '')
+    if (key && !deletedKeys.has(key)) {
+      deletedKeys.add(key)
+      if (item.sku) deletedSkus.push(item.sku)
+    }
+  }
+
+  if (memTargets.length > 0 || deletedKeys.size > 0) {
+    saveLocalInventory(memoryInventory)
+  }
+
+  const count = deletedKeys.size
+  if (count === 0) {
+    if (dbAttemptFailed) {
+      return json(res, 500, { error: 'Failed to delete inventory from database.' })
+    }
+    return json(res, 200, { success: true, deleted: 0, message: 'No matching active diamonds found.' })
+  }
+
+  // Write audit log
+  if (supabaseReady()) {
+    try {
+      await db('audit_log', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          actor_user_id: admin?.user?.id || 'admin',
+          action: 'diamonds_batch_deleted',
+          entity_type: 'diamond',
+          entity_id: 'batch',
+          metadata: { count, deleteAll, skus: deletedSkus.slice(0, 50) },
+        }),
+      })
+    } catch (auditErr) {
+      console.warn('Audit log write error:', auditErr.message)
+    }
+  }
+
+  return json(res, 200, { success: true, deleted: count, message: `${count} diamond(s) soft-deleted successfully.` })
+}
+
 export async function handleRestoreAdminDiamond(req, res, admin, diamondId) {
   if (!admin) return json(res, 401, { error: 'Admin authorization required.' })
   if (admin.permissions && admin.permissions.can_manage_inventory === false) {
