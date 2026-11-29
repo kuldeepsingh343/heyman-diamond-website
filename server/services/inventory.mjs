@@ -1812,6 +1812,32 @@ async function dbQueryWithExactCount(pathWithQuery) {
   return { rows, totalCount }
 }
 
+let hasDbLockColumnsCache = null
+let hasDbLockColumnsCheckedAt = 0
+
+export async function checkDbHasLockColumns() {
+  const now = Date.now()
+  if (hasDbLockColumnsCache === true) return true
+  if (hasDbLockColumnsCache === false && now - hasDbLockColumnsCheckedAt < 30000) {
+    return false
+  }
+  if (!supabaseReady()) {
+    hasDbLockColumnsCache = false
+    hasDbLockColumnsCheckedAt = now
+    return false
+  }
+  try {
+    const test = await db('diamonds_inventory?select=price_locked&limit=1')
+    hasDbLockColumnsCache = Array.isArray(test)
+    hasDbLockColumnsCheckedAt = now
+    return hasDbLockColumnsCache
+  } catch {
+    hasDbLockColumnsCache = false
+    hasDbLockColumnsCheckedAt = now
+    return false
+  }
+}
+
 function buildAdminFilterQuery({ status, category, search }) {
   let query = 'diamonds_inventory?select=*&order=created_at.desc'
   if (status === 'deleted') {
@@ -2077,18 +2103,24 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
   }
 
   if (supabaseReady()) {
+    const hasLocks = await checkDbHasLockColumns()
+    const dbPatch = { ...updates }
+    if (!hasLocks) {
+      delete dbPatch.price_locked
+      delete dbPatch.status_locked
+    }
     try {
       await db(`diamonds_inventory?id=eq.${safeId}`, {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
-        body: JSON.stringify(updates),
+        body: JSON.stringify(dbPatch),
       })
     } catch (err) {
       try {
         await db(`diamonds_inventory?sku=eq.${safeId}`, {
           method: 'PATCH',
           headers: { Prefer: 'return=representation' },
-          body: JSON.stringify(updates),
+          body: JSON.stringify(dbPatch),
         })
       } catch (e) {
         console.warn('DB update diamond failed:', e.message)
@@ -3354,36 +3386,32 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
     })
   }
 
-  // Load existing inventory state from DB (if ready) and memory to preserve locks & soft-deletes
-  const deletedSkus = new Set()
+  // Load existing inventory state from DB (if ready) and memory to preserve locks
   const existingBySku = new Map()
 
   for (const mem of memoryInventory) {
-    if (mem.deletedAt || mem.deleted_at) {
-      deletedSkus.add(mem.sku)
-    } else if (mem.sku) {
+    if (mem.sku) {
       existingBySku.set(mem.sku, mem)
     }
   }
 
+  const hasLocks = await checkDbHasLockColumns()
+
   if (supabaseReady()) {
     try {
-      const dbExistingRows = await db(
-        'diamonds_inventory?select=id,sku,status,source,deleted_at,price_locked,status_locked,customer_price,customer_discount_price,customer_discount_percent,dealer_price,dealer_discount_price,dealer_discount_percent'
-      )
+      const selectCols = hasLocks
+        ? 'id,sku,status,source,deleted_at,price_locked,status_locked,customer_price,customer_discount_price,customer_discount_percent,dealer_price,dealer_discount_price,dealer_discount_percent'
+        : 'id,sku,status,source,deleted_at,customer_price,customer_discount_price,customer_discount_percent,dealer_price,dealer_discount_price,dealer_discount_percent'
+
+      const dbExistingRows = await db(`diamonds_inventory?select=${selectCols}`)
       if (Array.isArray(dbExistingRows)) {
         for (const r of dbExistingRows) {
           if (!r.sku) continue
-          if (r.deleted_at) {
-            deletedSkus.add(r.sku)
-            existingBySku.delete(r.sku)
-          } else {
-            existingBySku.set(r.sku, r)
-          }
+          existingBySku.set(r.sku, r)
         }
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      console.warn('Failed to load existing inventory from DB:', err.message)
     }
   }
 
@@ -3397,11 +3425,7 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
 
   for (const item of flomizData.items) {
     if (item.sku) flomizAllSkus.add(item.sku)
-    if (deletedSkus.has(item.sku)) {
-      skippedDeletedCount++
-    } else {
-      syncableFlomizItems.push(item)
-    }
+    syncableFlomizItems.push(item)
   }
 
   // Count active Flomiz stones in existing inventory
@@ -3624,7 +3648,7 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
       }
     }
 
-    return {
+    const row = {
       sku: item.sku,
       category: item.category || 'Certified Diamonds',
       shape: item.shape,
@@ -3648,24 +3672,51 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
       video_url: item.videoUrl,
       status: nextStatus,
       source: 'flomiz_api',
-      price_locked: isPriceLocked,
-      status_locked: isStatusLocked,
+      deleted_at: null,
+      deleted_by: null,
       updated_at: nowIso,
     }
+
+    if (hasLocks) {
+      row.price_locked = isPriceLocked
+      row.status_locked = isStatusLocked
+    }
+
+    return row
   })
 
   if (supabaseReady() && dbRows.length > 0) {
-    try {
-      for (let i = 0; i < dbRows.length; i += 200) {
-        const chunk = dbRows.slice(i, i + 200)
+    for (let i = 0; i < dbRows.length; i += 100) {
+      const chunk = dbRows.slice(i, i + 100)
+      try {
         await db('diamonds_inventory?on_conflict=sku', {
           method: 'POST',
           headers: { Prefer: 'resolution=merge-duplicates' },
           body: JSON.stringify(chunk),
         })
+      } catch (err) {
+        console.error(`Flomiz staging insert chunk ${i} failed:`, err.message)
+        if (err.message && (err.message.includes('price_locked') || err.message.includes('status_locked') || err.message.includes('column'))) {
+          const stripped = chunk.map(r => {
+            const c = { ...r }
+            delete c.price_locked
+            delete c.status_locked
+            return c
+          })
+          try {
+            await db('diamonds_inventory?on_conflict=sku', {
+              method: 'POST',
+              headers: { Prefer: 'resolution=merge-duplicates' },
+              body: JSON.stringify(stripped),
+            })
+          } catch (retryErr) {
+            console.error(`Flomiz staging insert retry chunk ${i} failed:`, retryErr.message)
+            throw retryErr
+          }
+        } else {
+          throw err
+        }
       }
-    } catch (err) {
-      console.warn('Flomiz staging insert to DB failed:', err.message)
     }
   }
 
@@ -3727,10 +3778,15 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
         price: row.customer_price,
         wholesalePrice: row.dealer_price,
         status: row.status,
-        priceLocked: row.price_locked,
-        price_locked: row.price_locked,
-        statusLocked: row.status_locked,
-        status_locked: row.status_locked,
+        source: row.source,
+        deletedAt: null,
+        deleted_at: null,
+        deletedBy: null,
+        deleted_by: null,
+        priceLocked: Boolean(row.price_locked),
+        price_locked: Boolean(row.price_locked),
+        statusLocked: Boolean(row.status_locked),
+        status_locked: Boolean(row.status_locked),
         updatedAt: nowIso,
         updated_at: nowIso,
       })
@@ -3762,9 +3818,16 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
         wholesalePrice: row.dealer_price,
         status: row.status,
         source: row.source,
-        priceLocked: row.price_locked,
-        statusLocked: row.status_locked,
+        deletedAt: null,
+        deleted_at: null,
+        deletedBy: null,
+        deleted_by: null,
+        priceLocked: Boolean(row.price_locked),
+        price_locked: Boolean(row.price_locked),
+        statusLocked: Boolean(row.status_locked),
+        status_locked: Boolean(row.status_locked),
         updatedAt: nowIso,
+        updated_at: nowIso,
       })
     }
   }
