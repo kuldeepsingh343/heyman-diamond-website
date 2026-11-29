@@ -6500,7 +6500,9 @@ export default function AuthPages({
                             }
                           >
                             {bulkModal.applying
-                              ? 'Permanently Deleting…'
+                              ? ((bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete')
+                                  ? 'Permanently Deleting…'
+                                  : 'Updating Inventory…')
                               : (bulkModal.action === 'bulk_delete' || bulkModal.action === 'bulk_soft_delete')
                               ? `Confirm Permanent Delete (${bulkModal.preview.affectedCount})`
                               : `Confirm & Apply (${bulkModal.preview.affectedCount})`}
