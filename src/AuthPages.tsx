@@ -3458,128 +3458,117 @@ export default function AuthPages({
 
               <div className="account-cards-grid">
                 {isUserAdmin && hasOrdersPerm && (
-                  <div className="account-card-item account-card-item--admin-highlight">
-                    <div>
-                      <h3>📦 Orders &amp; Price Quotes from Website</h3>
-                      <p>Review customer orders submitted from the website, inspect custom price negotiation requests, approve quote rates, and manage fulfillment.</p>
-                    </div>
-                    <button type="button" className="button-primary" onClick={() => switchTab('admin-orders')}>
-                      Review Website Orders {adminQuotesUnread > 0 ? `(${adminQuotesUnread} Pending)` : '→'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="account-card-item account-card-item--admin-highlight"
+                    onClick={() => switchTab('admin-orders')}
+                  >
+                    <span className="account-card-logo" aria-hidden="true">📦</span>
+                    <h3>Orders &amp; Price Quotes from Website</h3>
+                  </button>
                 )}
 
                 {isUserAdmin && (
-                  <div className="account-card-item account-card-item--admin-highlight">
-                    <div>
-                      <h3>💎 Diamond Customer Inquiries</h3>
-                      <p>Review customer inquiries for diamond inventory, inspect customer remarks, and reply directly to customers from the portal.</p>
-                    </div>
-                    <button type="button" className="button-primary" onClick={() => switchTab('admin-inquiries')}>
-                      Review Diamond Inquiries {adminInquiriesUnread > 0 ? `(${adminInquiriesUnread} New)` : '→'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="account-card-item account-card-item--admin-highlight"
+                    onClick={() => switchTab('admin-inquiries')}
+                  >
+                    <span className="account-card-logo" aria-hidden="true">💎</span>
+                    <h3>Diamond Customer Inquiries</h3>
+                  </button>
                 )}
 
                 {hasInventoryPerm && (
-                  <div className="account-card-item account-card-item--admin-highlight">
-                    <div>
-                      <h3>💎 Diamond Inventory &amp; Dual-Price Manager</h3>
-                      <p>Review staged diamonds from Flomiz API, reclassify categories, set Customer &amp; Dealer prices, or upload Excel spreadsheets.</p>
-                    </div>
-                    <button type="button" className="button-primary" onClick={() => switchTab('tools')}>
-                      Manage Diamonds &amp; Prices →
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="account-card-item account-card-item--admin-highlight"
+                    onClick={() => switchTab('tools')}
+                  >
+                    <span className="account-card-logo" aria-hidden="true">💎</span>
+                    <h3>Diamond Inventory &amp; Dual-Price Manager</h3>
+                  </button>
                 )}
 
                 {hasKycPerm && (
-                  <div className="account-card-item account-card-item--admin-highlight">
-                    <div>
-                      <h3>🏢 Dealer Account Approvals</h3>
-                      <p>Review wholesale trade applications from jewelry retailers and activate their wholesale pricing access.</p>
-                    </div>
-                    <button type="button" className="button-primary" onClick={() => switchTab('dealers')}>
-                      Review Dealer Requests →
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="account-card-item account-card-item--admin-highlight"
+                    onClick={() => switchTab('dealers')}
+                  >
+                    <span className="account-card-logo" aria-hidden="true">🏢</span>
+                    <h3>Dealer Account Approvals</h3>
+                  </button>
                 )}
 
                 {hasReviewsPerm && (
-                  <div className="account-card-item account-card-item--admin-highlight">
-                    <div>
-                      <h3>⭐ Customer Reviews &amp; Feedback Manager</h3>
-                      <p>Read client testimonials, post official verified replies as Hey Man Diamond LLC to customer feedback, or delete reviews.</p>
-                    </div>
-                    <button type="button" className="button-primary" onClick={() => switchTab('reviews')}>
-                      Manage Customer Reviews →
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="account-card-item account-card-item--admin-highlight"
+                    onClick={() => switchTab('reviews')}
+                  >
+                    <span className="account-card-logo" aria-hidden="true">⭐</span>
+                    <h3>Customer Reviews &amp; Feedback Manager</h3>
+                  </button>
                 )}
 
                 {hasPromotionsPerm && (
-                  <div className="account-card-item">
-                    <div>
-                      <h3>✨ Front Page Offers &amp; Schemes</h3>
-                      <p>Manage liquid glass banners, promotional images, video schemes, and 3-4s slider presentation on your home page.</p>
-                    </div>
-                    <button type="button" className="button-primary" onClick={() => switchTab('offers')}>
-                      Manage Offers &amp; Schemes
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="account-card-item"
+                    onClick={() => switchTab('offers')}
+                  >
+                    <span className="account-card-logo" aria-hidden="true">✨</span>
+                    <h3>Front Page Offers &amp; Schemes</h3>
+                  </button>
                 )}
 
                 {isSuperAdmin && (
-                  <div className="account-card-item account-card-item--admin-highlight">
-                    <div>
-                      <h3>👥 Users &amp; Access Control</h3>
-                      <p>Invite operational team members, assign roles, and grant custom granular module permissions.</p>
-                    </div>
-                    <button type="button" className="button-primary" onClick={() => switchTab('team')}>
-                      Manage Users &amp; Access →
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="account-card-item account-card-item--admin-highlight"
+                    onClick={() => switchTab('team')}
+                  >
+                    <span className="account-card-logo" aria-hidden="true">👥</span>
+                    <h3>Users &amp; Access Control</h3>
+                  </button>
                 )}
 
-                <div className="account-card-item">
-                  <div>
-                    <h3>💎 Certified Diamonds</h3>
-                    <p>Search lab-grown diamonds, filter 4Cs, compare certifications (IGI/GIA), and add to your cart.</p>
-                  </div>
-                  <button type="button" className="button-primary" onClick={() => switchTab('catalog')}>
-                    Browse Diamond Products
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="account-card-item"
+                  onClick={() => switchTab('catalog')}
+                >
+                  <span className="account-card-logo" aria-hidden="true">💎</span>
+                  <h3>Certified Diamonds</h3>
+                </button>
 
-                <div className="account-card-item">
-                  <div>
-                    <h3>🛒 Cart & Shortlist</h3>
-                    <p>Review items currently in your cart ({cart.reduce((s, i) => s + i.quantity, 0)} items) and submit your quote order.</p>
-                  </div>
-                  <button type="button" className="button-secondary" onClick={() => switchTab('cart')}>
-                    View Cart (${cartTotal.toLocaleString()})
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="account-card-item"
+                  onClick={() => switchTab('cart')}
+                >
+                  <span className="account-card-logo" aria-hidden="true">🛒</span>
+                  <h3>Cart &amp; Shortlist</h3>
+                </button>
 
-                <div className="account-card-item">
-                  <div>
-                    <h3>👤 My Profile & Details</h3>
-                    <p>Update your full name, contact phone number, and primary shipping/billing address.</p>
-                  </div>
-                  <button type="button" className="button-secondary" onClick={() => switchTab('profile')}>
-                    Manage Profile
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="account-card-item"
+                  onClick={() => switchTab('profile')}
+                >
+                  <span className="account-card-logo" aria-hidden="true">👤</span>
+                  <h3>My Profile &amp; Details</h3>
+                </button>
 
-                <div className="account-card-item">
-                  <div>
-                    <h3>📋 Past Quotes & Orders</h3>
-                    <p>View your past order history, quote statuses, and active diamond purchase requests.</p>
-                  </div>
-                  <button type="button" className="button-secondary" onClick={() => switchTab('orders')}>
-                    View Order History
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="account-card-item"
+                  onClick={() => switchTab('orders')}
+                >
+                  <span className="account-card-logo" aria-hidden="true">📋</span>
+                  <h3>Past Quotes &amp; Orders</h3>
+                </button>
               </div>
             </div>
           )}
@@ -3590,7 +3579,6 @@ export default function AuthPages({
               <div className="catalog-header-bar">
                 <div>
                   <h2>Lab-Grown Certified Diamonds</h2>
-                  <p>Individual certified stones in stock with live 4Cs specifications.</p>
                 </div>
 
                 <div className="shape-filter-group">
@@ -3698,7 +3686,6 @@ export default function AuthPages({
           {effectiveTab === 'cart' && (
             <div className="tab-content tab-content--cart">
               <h2>Your Diamond Cart & Shortlist</h2>
-              <p>Items in your cart are reserved for direct quote submission and ordering.</p>
 
               {cartMsg && (
                 <p className={`auth-status auth-status--${cartMsg.kind}`} style={{ margin: '14px 0' }}>
@@ -4096,7 +4083,6 @@ export default function AuthPages({
           {effectiveTab === 'profile' && (
             <div className="tab-content tab-content--profile">
               <h2>My Profile & Account Settings</h2>
-              <p>Update your personal information, contact number, and shipping address.</p>
 
               {profileMsg && (
                 <p className={`auth-status auth-status--${profileMsg.kind}`} style={{ margin: '14px 0' }}>
@@ -4164,7 +4150,6 @@ export default function AuthPages({
           {effectiveTab === 'orders' && (
             <div className="tab-content tab-content--orders">
               <h2>Order &amp; Transaction History</h2>
-              <p>Review your historical quote requests, custom diamond inquiries, and order transactions.</p>
 
               {loadingOrders ? (
                 <p style={{ padding: '30px', textAlign: 'center', color: '#77746b' }}>Loading your orders…</p>
@@ -4318,7 +4303,6 @@ export default function AuthPages({
               <div className="admin-orders-header">
                 <div>
                   <h2>📦 Orders &amp; Price Quotes from Website</h2>
-                  <p>Manage customer orders, negotiate and review custom target price offers, approve quote rates, or issue counter-offers.</p>
                 </div>
                 <button
                   type="button"
@@ -4879,7 +4863,6 @@ export default function AuthPages({
               <div className="admin-orders-header">
                 <div>
                   <h2>💎 Diamond Customer Inquiries</h2>
-                  <p>Review customer inquiries for diamond inventory, inspect customer remarks, and send direct specialist replies.</p>
                 </div>
                 <button
                   type="button"
@@ -5151,14 +5134,12 @@ export default function AuthPages({
               <div className="account-inventory-box" style={{ margin: 0 }}>
                 <div className="inventory-box-header">
                   <h3>📦 Wholesale &amp; Inventory Management</h3>
-                  <p>Certified solitaires synced via API, and melee / fancy shapes uploaded via Excel. Manage categories, customer prices, and dealer wholesale rates below.</p>
                 </div>
 
                 <div className="inventory-options-grid">
                   <div className="inventory-option-card">
                     <span className="option-tag">Option 1 · Automated API</span>
                     <h4>Supplier API Integration</h4>
-                    <p>Fetches certified lab diamonds directly from the Flomiz B2B API into your Staging Queue for review before publishing.</p>
 
                     {/* Flomiz Gateway Configuration & Live Test */}
                     <div style={{ background: '#fcfaf6', border: '1px solid #e5ded2', borderRadius: '8px', padding: '14px', margin: '14px 0' }}>
@@ -5317,7 +5298,6 @@ export default function AuthPages({
                   <div className="inventory-option-card">
                     <span className="option-tag">Option 2 · Bulk File</span>
                     <h4>Excel / CSV Upload Portal</h4>
-                    <p>Upload your own diamond inventory sheet. Use &quot;All Categories&quot; to auto-assign categories per row from your spreadsheet, or select a specific category below.</p>
                     <a href="/api/inventory/template" download="heyman_diamond_template.csv" className="template-download-link">
                       ⬇ Download Standard CSV Template
                     </a>
@@ -5391,9 +5371,6 @@ export default function AuthPages({
                   <div className="diamonds-manager-header">
                     <div>
                       <h3>💎 Diamond Inventory &amp; Dual-Price Manager</h3>
-                      <p>
-                        Manage categories, set <strong>Customer (Retail)</strong> and <strong>Dealer (Wholesale)</strong> prices, and publish API or Excel diamonds.
-                      </p>
                     </div>
 
                     <div className="diamonds-header-actions">
@@ -6683,10 +6660,6 @@ export default function AuthPages({
               <div className="offers-manager-box">
                 <div className="offers-manager-header">
                   <h3>✨ Liquid Glass Offers & Schemes Manager</h3>
-                  <p>
-                    Configure promotional image banners, videos, headlines, and call-to-actions shown on your website's front page in the luxury liquid glass hero.
-                    If you configure <strong>1 offer</strong>, it is displayed full screen. If you configure <strong>2 or more offers</strong>, the website automatically displays them using an auto-slider (advancing every 3.5 seconds) with narrow frosted glass side arrows.
-                  </p>
                 </div>
 
                 {/* Offer Editor Form */}
@@ -6906,9 +6879,6 @@ export default function AuthPages({
                 <div className="dealers-manager-header">
                   <div>
                     <h3>🏢 Wholesale Dealer Applications &amp; KYC Approvals</h3>
-                    <p>
-                      Review dealer accounts and activate their status to unlock wholesale trade pricing on the live website.
-                    </p>
                   </div>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                     <select
@@ -7055,9 +7025,6 @@ export default function AuthPages({
                 <div className="reviews-manager-header">
                   <div>
                     <h3>⭐ Customer Reviews &amp; Feedback Moderation</h3>
-                    <p>
-                      View customer testimonials, publish official replies as Hey Man Diamond LLC to the live website, and delete or hide reviews.
-                    </p>
                   </div>
                   <button
                     type="button"
@@ -7312,10 +7279,6 @@ export default function AuthPages({
               <div className="staff-header-bar">
                 <div>
                   <h2>👥 Users &amp; Access Control</h2>
-                  <p>
-                    Manage operational staff accounts, roles, and granular module permissions.
-                    Invitations are sent via Supabase Auth email.
-                  </p>
                 </div>
                 <div className="staff-header-actions">
                   <button
