@@ -7,6 +7,14 @@
   margin: 0 auto;
 }
 
+.diamond-collection-section .section-heading > div {
+  width: 100%;
+}
+
+.diamond-collection-section .section-heading h2 {
+  max-width: none;
+}
+
 /* ── Diamond Collection Category Cards (Compact Luxury Layout) ── */
 .diamond-collection-section .category-grid {
   display: grid;
