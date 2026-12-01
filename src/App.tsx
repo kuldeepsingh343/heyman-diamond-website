@@ -97,6 +97,82 @@ function App() {
     return window.location.hash === '#about'
   })
 
+  // Wholesale Inquiry Modal State
+  const [wholesaleModalOpen, setWholesaleModalOpen] = useState(false)
+  const [wholesaleName, setWholesaleName] = useState('')
+  const [wholesaleEmail, setWholesaleEmail] = useState('')
+  const [wholesalePhone, setWholesalePhone] = useState('')
+  const [wholesaleCompany, setWholesaleCompany] = useState('')
+  const [wholesaleRemarks, setWholesaleRemarks] = useState('')
+  const [wholesaleSubmitting, setWholesaleSubmitting] = useState(false)
+  const [wholesaleStatus, setWholesaleStatus] = useState<{ text: string; kind: 'error' | 'success' } | null>(null)
+
+  const openWholesaleModal = () => {
+    setWholesaleName(currentUser?.full_name || '')
+    setWholesaleEmail(currentUser?.email || '')
+    setWholesalePhone(currentUser?.phone || '')
+    setWholesaleCompany('')
+    setWholesaleRemarks('')
+    setWholesaleStatus(null)
+    setWholesaleModalOpen(true)
+  }
+
+  useEffect(() => {
+    if (!wholesaleModalOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !wholesaleSubmitting) {
+        setWholesaleModalOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [wholesaleModalOpen, wholesaleSubmitting])
+
+  const handleSubmitWholesaleInquiry = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!wholesaleName.trim() || !wholesaleEmail.trim() || !wholesaleRemarks.trim()) {
+      setWholesaleStatus({ text: 'Please enter your name, email address, and wholesale requirements.', kind: 'error' })
+      return
+    }
+    setWholesaleSubmitting(true)
+    setWholesaleStatus(null)
+    const token = typeof window !== 'undefined' ? localStorage.getItem('hmd_access_token') : null
+    const companyPrefix = wholesaleCompany.trim() ? `[Company: ${wholesaleCompany.trim()}]\n` : ''
+    try {
+      const response = await fetch('/api/inquiries', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          sku: 'WHOLESALE-INQUIRY',
+          name: wholesaleName.trim(),
+          email: wholesaleEmail.trim(),
+          phone: wholesalePhone.trim(),
+          remarks: `${companyPrefix}${wholesaleRemarks.trim()}`,
+          diamond_details: {
+            inquiryType: 'wholesale',
+            companyName: wholesaleCompany.trim() || null,
+          },
+        }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        setWholesaleStatus({ text: data.error || 'Unable to submit wholesale inquiry. Please try again.', kind: 'error' })
+        return
+      }
+      setWholesaleStatus({
+        text: `Thank you, ${wholesaleName.trim()}! Your wholesale inquiry has been received and sent to our trade team (sales@heymandiamond.com).`,
+        kind: 'success',
+      })
+    } catch {
+      setWholesaleStatus({ text: 'Network connection issue. Please check your connection or email sales@heymandiamond.com.', kind: 'error' })
+    } finally {
+      setWholesaleSubmitting(false)
+    }
+  }
+
   const refreshCart = useCallback(() => {
     if (typeof window === 'undefined') return
     try {
@@ -463,9 +539,13 @@ function App() {
             to discuss your requirements and request access to our
             wholesale services.
           </p>
-          <a className="button-primary" href="mailto:sales@heymandiamond.com?subject=Wholesale%20Account%20Inquiry">
+          <button
+            type="button"
+            className="button-primary"
+            onClick={openWholesaleModal}
+          >
             Ask About Wholesale
-          </a>
+          </button>
         </div>
       </section>
 
@@ -596,6 +676,176 @@ function App() {
           <span>Made with ❤️ by Kuldeep Singh Chauhan</span>
         </div>
       </footer>
+
+      {wholesaleModalOpen && (
+        <div
+          className="inquiry-modal-overlay"
+          onClick={() => {
+            if (!wholesaleSubmitting) setWholesaleModalOpen(false)
+          }}
+        >
+          <div
+            className="inquiry-modal-card"
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="wholesale-modal-title"
+          >
+            <div className="inquiry-modal-header">
+              <div>
+                <h3 id="wholesale-modal-title">Wholesale &amp; Trade Inquiry</h3>
+                <p className="inquiry-modal-subhead">
+                  Connect directly with our wholesale diamond specialists
+                </p>
+              </div>
+              <button
+                type="button"
+                className="inquiry-modal-close"
+                onClick={() => setWholesaleModalOpen(false)}
+                aria-label="Close wholesale inquiry dialog"
+                disabled={wholesaleSubmitting}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="inquiry-diamond-snapshot" style={{ marginBottom: 18 }}>
+              <div className="inquiry-snapshot-header" style={{ marginBottom: 8, paddingBottom: 8 }}>
+                <div className="inquiry-snapshot-shape">
+                  <span className="inquiry-diamond-shape-badge">Trade &amp; B2B Desk</span>
+                </div>
+                {!(currentUser?.account_type === 'dealer' && currentUser?.dealer_status === 'approved') && (
+                  <a
+                    href="#signup-dealer"
+                    onClick={() => setWholesaleModalOpen(false)}
+                    style={{ fontSize: 13, fontWeight: 700, color: '#0f5132', textDecoration: 'underline' }}
+                  >
+                    Apply for Dealer Account →
+                  </a>
+                )}
+              </div>
+              <div style={{ fontSize: 12.5, color: '#454238', display: 'flex', flexWrap: 'wrap', gap: '8px 18px' }}>
+                <span><strong>Email:</strong> sales@heymandiamond.com</span>
+                <span><strong>Phone:</strong> +1 312 646-0070</span>
+              </div>
+            </div>
+
+            {wholesaleStatus?.kind === 'success' ? (
+              <div className="inquiry-success-view">
+                <div className="inquiry-success-icon">✓</div>
+                <h4>Wholesale Inquiry Sent</h4>
+                <p>{wholesaleStatus.text}</p>
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 18, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="button-primary"
+                    onClick={() => setWholesaleModalOpen(false)}
+                  >
+                    Done
+                  </button>
+                  {!(currentUser?.account_type === 'dealer' && currentUser?.dealer_status === 'approved') && (
+                    <a
+                      href="#signup-dealer"
+                      className="button-secondary"
+                      onClick={() => setWholesaleModalOpen(false)}
+                    >
+                      Apply for Dealer Pricing
+                    </a>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitWholesaleInquiry} className="inquiry-form">
+                {wholesaleStatus?.kind === 'error' && (
+                  <div className="inquiry-error-banner" role="alert">
+                    ⚠️ {wholesaleStatus.text}
+                  </div>
+                )}
+
+                <div className="inquiry-form-row">
+                  <label className="inquiry-field-label">
+                    <span>Full Name *</span>
+                    <input
+                      type="text"
+                      className="inquiry-input"
+                      value={wholesaleName}
+                      onChange={e => setWholesaleName(e.target.value)}
+                      required
+                      maxLength={120}
+                    />
+                  </label>
+                  <label className="inquiry-field-label">
+                    <span>Business Email *</span>
+                    <input
+                      type="email"
+                      className="inquiry-input"
+                      value={wholesaleEmail}
+                      onChange={e => setWholesaleEmail(e.target.value)}
+                      required
+                      maxLength={254}
+                    />
+                  </label>
+                </div>
+
+                <div className="inquiry-form-row">
+                  <label className="inquiry-field-label">
+                    <span>Company / Jewelry Store</span>
+                    <input
+                      type="text"
+                      className="inquiry-input"
+                      value={wholesaleCompany}
+                      onChange={e => setWholesaleCompany(e.target.value)}
+                      placeholder="Optional business name"
+                      maxLength={120}
+                    />
+                  </label>
+                  <label className="inquiry-field-label">
+                    <span>Phone Number</span>
+                    <input
+                      type="tel"
+                      className="inquiry-input"
+                      value={wholesalePhone}
+                      onChange={e => setWholesalePhone(e.target.value)}
+                      placeholder="e.g. +1 312 646 0070"
+                    />
+                  </label>
+                </div>
+
+                <label className="inquiry-field-label">
+                  <span>Wholesale Requirements / Message *</span>
+                  <textarea
+                    className="inquiry-textarea"
+                    rows={4}
+                    value={wholesaleRemarks}
+                    onChange={e => setWholesaleRemarks(e.target.value)}
+                    placeholder="Share the shapes, carat ranges, melee parcels, volume needs, or questions about wholesale dealer pricing..."
+                    required
+                    maxLength={2800}
+                  />
+                </label>
+
+                <div className="inquiry-form-actions">
+                  <button
+                    type="submit"
+                    className="button-primary inquiry-submit-btn"
+                    disabled={wholesaleSubmitting}
+                  >
+                    {wholesaleSubmitting ? 'Sending Inquiry…' : 'Send Wholesale Inquiry'}
+                  </button>
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={() => setWholesaleModalOpen(false)}
+                    disabled={wholesaleSubmitting}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
