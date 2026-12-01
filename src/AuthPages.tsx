@@ -544,6 +544,57 @@ function CustomerReviewsLogo({ size = 56 }: { size?: number }) {
   )
 }
 
+function InventoryPricingLogo({ size = 56 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+    >
+      {/* Inventory Clipboard Sheet */}
+      <rect x="7" y="11" width="36" height="46" rx="4.5" fill="#f7f4ec" stroke="#0e271a" strokeWidth="2.4" />
+      {/* Subtle Left Edge Highlight / Shading */}
+      <path d="M11.5 12.2 H13 V55.8 H11.5 C9.4 55.8 8.2 54.4 8.2 52.5 V15.5 C8.2 13.6 9.4 12.2 11.5 12.2 Z" fill="#e6decb" />
+
+      {/* 4 List Rows (Champagne Dots + Royal Emerald Lines) */}
+      <circle cx="14.5" cy="26" r="2" fill="#e2be6c" stroke="#0e271a" strokeWidth="1.6" />
+      <line x1="20" y1="26" x2="36.5" y2="26" stroke="#0e271a" strokeWidth="2.4" strokeLinecap="round" />
+
+      <circle cx="14.5" cy="33" r="2" fill="#e2be6c" stroke="#0e271a" strokeWidth="1.6" />
+      <line x1="20" y1="33" x2="34.5" y2="33" stroke="#0e271a" strokeWidth="2.4" strokeLinecap="round" />
+
+      <circle cx="14.5" cy="40" r="2" fill="#e2be6c" stroke="#0e271a" strokeWidth="1.6" />
+      <line x1="20" y1="40" x2="31" y2="40" stroke="#0e271a" strokeWidth="2.4" strokeLinecap="round" />
+
+      <circle cx="14.5" cy="47" r="2" fill="#e2be6c" stroke="#0e271a" strokeWidth="1.6" />
+      <line x1="20" y1="47" x2="29" y2="47" stroke="#0e271a" strokeWidth="2.4" strokeLinecap="round" />
+
+      {/* Top Centered Dual-Price Dollar Badge (Royal Emerald + Gold $) */}
+      <circle cx="25" cy="11.5" r="8.5" fill="#163d28" stroke="#0e271a" strokeWidth="2.2" />
+      <path
+        d="M25 6.4 V16.6 M27.3 8.8 C27.3 7.7 26.2 7.1 24.9 7.1 C23.5 7.1 22.6 7.8 22.6 8.8 C22.6 9.9 23.7 10.3 25 10.6 C26.4 10.9 27.5 11.4 27.5 12.6 C27.5 13.7 26.4 14.5 24.9 14.5 C23.5 14.5 22.4 13.8 22.4 12.7"
+        stroke="#dfb960"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Bottom-Right Inventory Package Cube Badge (Antique Gold + Emerald Cube) */}
+      <circle cx="44.5" cy="45" r="13.5" fill="#e2be6c" stroke="#0e271a" strokeWidth="2.4" />
+      <path d="M54.3 35.8 A13.5 13.5 0 0 1 35 54.6 A13.5 13.5 0 0 0 54.3 35.8 Z" fill="#cca043" />
+
+      {/* Isometric Cube Inside Badge */}
+      <polygon points="44.5,37 52,41.2 44.5,45.3 37,41.2" fill="#215238" stroke="#0e271a" strokeWidth="1.8" strokeLinejoin="round" />
+      <polygon points="37,41.2 44.5,45.3 44.5,53.5 37,49.4" fill="#f7f4ec" stroke="#0e271a" strokeWidth="1.8" strokeLinejoin="round" />
+      <polygon points="52,41.2 44.5,45.3 44.5,53.5 52,49.4" fill="#dcd1ba" stroke="#0e271a" strokeWidth="1.8" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 export default function AuthPages({
   mode,
   onUserChange,
@@ -3487,7 +3538,9 @@ export default function AuthPages({
                     className="account-card-item account-card-item--admin-highlight"
                     onClick={() => switchTab('tools')}
                   >
-                    <span className="account-card-logo" aria-hidden="true">💎</span>
+                    <span className="account-card-logo" aria-hidden="true">
+                      <InventoryPricingLogo size={56} />
+                    </span>
                     <h3>Diamond Inventory &amp; Dual-Price Manager</h3>
                   </button>
                 )}
@@ -5253,7 +5306,10 @@ export default function AuthPages({
                 <div className="diamonds-manager-wrap">
                   <div className="diamonds-manager-header">
                     <div>
-                      <h3>💎 Diamond Inventory &amp; Dual-Price Manager</h3>
+                      <h3 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <InventoryPricingLogo size={28} />
+                        <span>Diamond Inventory &amp; Dual-Price Manager</span>
+                      </h3>
                     </div>
 
                     <div className="diamonds-header-actions">
