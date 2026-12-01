@@ -451,6 +451,99 @@ async function authFetch(
   return res
 }
 
+function CustomerReviewsLogo({ size = 56 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+    >
+      {/* Top Left Star (Antique Gold) */}
+      <path
+        d="M12.5 8.9 L13.9 12.6 L17.8 12.8 L14.8 15.2 L15.8 19.0 L12.5 16.9 L9.2 19.0 L10.2 15.2 L7.2 12.8 L11.1 12.6 Z"
+        fill="#d1ae58"
+      />
+      <path
+        d="M12.5 8.9 L13.9 12.6 L17.8 12.8 L14.8 15.2 L15.8 19.0 L12.5 16.9 Z"
+        fill="#b38d34"
+      />
+
+      {/* Top Right Star (Antique Gold) */}
+      <path
+        d="M51.5 8.9 L52.9 12.6 L56.8 12.8 L53.8 15.2 L54.8 19.0 L51.5 16.9 L48.2 19.0 L49.2 15.2 L46.2 12.8 L50.1 12.6 Z"
+        fill="#d1ae58"
+      />
+      <path
+        d="M51.5 8.9 L52.9 12.6 L56.8 12.8 L53.8 15.2 L54.8 19.0 L51.5 16.9 Z"
+        fill="#b38d34"
+      />
+
+      {/* Top Center Star (Larger Royal Gold) */}
+      <path
+        d="M32 2.7 L33.9 7.8 L39.4 8.1 L35.1 11.5 L36.6 16.8 L32 13.8 L27.4 16.8 L28.9 11.5 L24.6 8.1 L30.1 7.8 Z"
+        fill="#dfb960"
+      />
+      <path
+        d="M32 2.7 L33.9 7.8 L39.4 8.1 L35.1 11.5 L36.6 16.8 L32 13.8 Z"
+        fill="#b38d34"
+      />
+
+      {/* Left Customer (Background Layer) */}
+      <circle cx="14.5" cy="32.5" r="5.4" fill="#eedfc5" />
+      <path d="M14.5 27.1 A5.4 5.4 0 0 1 14.5 37.9 Z" fill="#dfc9a3" />
+      <path
+        d="M5.5 52 V45.5 C5.5 41.2 9 38.5 13.5 38.5 H19.5 C21.2 38.5 22.8 39.2 23.8 40.4 V52 Z"
+        fill="#244b38"
+      />
+      <path
+        d="M14.5 38.5 H19.5 C21.2 38.5 22.8 39.2 23.8 40.4 V52 H14.5 Z"
+        fill="#1a392a"
+      />
+
+      {/* Right Customer (Background Layer) */}
+      <circle cx="49.5" cy="32.5" r="5.4" fill="#eedfc5" />
+      <path d="M49.5 27.1 A5.4 5.4 0 0 1 49.5 37.9 Z" fill="#dfc9a3" />
+      <path
+        d="M40.2 52 V40.4 C41.2 39.2 42.8 38.5 44.5 38.5 H50.5 C55 38.5 58.5 41.2 58.5 45.5 V52 Z"
+        fill="#244b38"
+      />
+      <path
+        d="M49.5 38.5 H50.5 C55 38.5 58.5 41.2 58.5 45.5 V52 H49.5 Z"
+        fill="#1a392a"
+      />
+
+      {/* Center Customer (Foreground Hero - Royal Emerald & Champagne) */}
+      <circle cx="32" cy="30.5" r="7.5" fill="#f4e8d4" />
+      <path d="M32 23 A7.5 7.5 0 0 1 32 38 Z" fill="#e5d1b0" />
+      <path
+        d="M24.5 29.8 C24.5 24.8 27.9 21.8 32 21.8 C36.1 21.8 39.5 24.8 39.5 29.8 C37.2 29.5 34.8 28.4 33.2 26.8 C31.4 28.6 28 29.8 24.5 29.8 Z"
+        fill="#4f3929"
+      />
+      <path
+        d="M32 21.8 C36.1 21.8 39.5 24.8 39.5 29.8 C37.2 29.5 34.8 28.4 33.2 26.8 C32.8 27.2 32.4 27.5 32 27.8 Z"
+        fill="#3c2a1d"
+      />
+
+      {/* Center Torso */}
+      <path
+        d="M17.5 60 V48.5 C17.5 43.2 21.8 39.5 27.2 39.5 H36.8 C42.2 39.5 46.5 43.2 46.5 48.5 V60 Z"
+        fill="#163d28"
+      />
+      <path
+        d="M32 39.5 H36.8 C42.2 39.5 46.5 43.2 46.5 48.5 V60 H32 Z"
+        fill="#0e271a"
+      />
+      {/* Subtle Sleeve Seam Accents */}
+      <rect x="23" y="49" width="2.2" height="11" rx="1.1" fill="#0e271a" opacity="0.7" />
+      <rect x="38.8" y="49" width="2.2" height="11" rx="1.1" fill="#07170f" opacity="0.65" />
+    </svg>
+  )
+}
+
 export default function AuthPages({
   mode,
   onUserChange,
@@ -3507,7 +3600,9 @@ export default function AuthPages({
                     className="account-card-item account-card-item--admin-highlight"
                     onClick={() => switchTab('reviews')}
                   >
-                    <span className="account-card-logo" aria-hidden="true">⭐</span>
+                    <span className="account-card-logo" aria-hidden="true">
+                      <CustomerReviewsLogo size={56} />
+                    </span>
                     <h3>Customer Reviews &amp; Feedback Manager</h3>
                   </button>
                 )}
@@ -7024,7 +7119,10 @@ export default function AuthPages({
               <div className="reviews-manager-box">
                 <div className="reviews-manager-header">
                   <div>
-                    <h3>⭐ Customer Reviews &amp; Feedback Moderation</h3>
+                    <h3 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <CustomerReviewsLogo size={28} />
+                      <span>Customer Reviews &amp; Feedback Moderation</span>
+                    </h3>
                   </div>
                   <button
                     type="button"
