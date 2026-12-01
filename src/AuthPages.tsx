@@ -595,6 +595,111 @@ function InventoryPricingLogo({ size = 56 }: { size?: number }) {
   )
 }
 
+function CustomerInquiriesLogo({ size = 56 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+    >
+      {/* Outer Orbit Arrows (Royal Emerald Ink) */}
+      <path
+        d="M42.5 8.5 A26 26 0 0 0 6.2 32.5"
+        stroke="#0e271a"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+      />
+      <path
+        d="M3.2 29.3 L6.2 33.2 L9.8 29.6"
+        stroke="#0e271a"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M31.5 58 A26 26 0 0 0 57.5 25"
+        stroke="#0e271a"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+      />
+
+      {/* Specialist Hair Back Layer */}
+      <path
+        d="M22.5 27 C22.5 21 26.8 18 32 18 C37.2 18 41.5 21 41.5 27 V38.5 C41.5 39.8 40.5 40.8 39.2 40.8 H24.8 C23.5 40.8 22.5 39.8 22.5 38.5 Z"
+        fill="#5c412f"
+        stroke="#0e271a"
+        strokeWidth="2.1"
+      />
+
+      {/* Specialist Torso & Royal Emerald Blazer */}
+      <path
+        d="M17.5 50.5 V45 C17.5 41.5 20.8 39.2 25 39.2 H39 C43.2 39.2 46.5 41.5 46.5 45 V50.5 Z"
+        fill="#163d28"
+        stroke="#0e271a"
+        strokeWidth="2.1"
+        strokeLinejoin="round"
+      />
+      {/* Ivory Inner Top & Neck */}
+      <path d="M28.5 36.5 H35.5 V40.5 L32 45 L28.5 40.5 Z" fill="#f4e8d4" stroke="#0e271a" strokeWidth="1.9" strokeLinejoin="round" />
+      <path d="M26.5 39.2 L32 46.5 L37.5 39.2" stroke="#0e271a" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M28 41.2 L32 46.5 L36 41.2 L34.8 50.5 H29.2 Z" fill="#f7f4ec" stroke="#0e271a" strokeWidth="1.6" strokeLinejoin="round" />
+
+      {/* Head & Parted Hair */}
+      <ellipse cx="32" cy="28.5" rx="7.2" ry="8.4" fill="#f4e8d4" stroke="#0e271a" strokeWidth="2.1" />
+      <path
+        d="M24.8 27 C25 22.2 28.2 19.8 32 19.8 C35.8 19.8 39 22.2 39.2 27 C36.5 26.5 34.4 25.1 33 23.4 C31 25.3 28 26.7 24.8 27 Z"
+        fill="#5c412f"
+        stroke="#0e271a"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+
+      {/* Headset Band, Ear Cups & Boom Mic */}
+      <path
+        d="M22.2 28 C22.2 14.5 41.8 14.5 41.8 28"
+        stroke="#0e271a"
+        strokeWidth="4.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M22.8 25.5 C24 15.8 40 15.8 41.2 25.5"
+        stroke="#f7f4ec"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <rect x="20.2" y="25.5" width="4.4" height="7.5" rx="2.1" fill="#244b38" stroke="#0e271a" strokeWidth="2" />
+      <rect x="39.4" y="25.5" width="4.4" height="7.5" rx="2.1" fill="#244b38" stroke="#0e271a" strokeWidth="2" />
+      <path d="M41.5 33 C41.2 35.6 38.2 36.2 33.8 36.2" stroke="#0e271a" strokeWidth="2" strokeLinecap="round" />
+      <rect x="31.2" y="34.9" width="3.8" height="2.6" rx="1.3" fill="#0e271a" />
+
+      {/* Top-Right Inquiry Chat Bubble (Antique Gold) */}
+      <path
+        d="M42.5 5 H57.5 A3.5 3.5 0 0 1 61 8.5 V18.5 A3.5 3.5 0 0 1 57.5 22 H50.5 L45.5 26.5 V22 H42.5 A3.5 3.5 0 0 1 39 18.5 V8.5 A3.5 3.5 0 0 1 42.5 5 Z"
+        fill="#e2be6c"
+        stroke="#0e271a"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      <line x1="44" y1="11.2" x2="56" y2="11.2" stroke="#0e271a" strokeWidth="2.2" strokeLinecap="round" />
+      <line x1="44" y1="15.8" x2="51.2" y2="15.8" stroke="#0e271a" strokeWidth="2.2" strokeLinecap="round" />
+      <line x1="54.2" y1="15.8" x2="56" y2="15.8" stroke="#0e271a" strokeWidth="2.2" strokeLinecap="round" />
+
+      {/* Bottom-Left Phone Receiver (Antique Gold) */}
+      <path
+        d="M7 40.5 C7 38.6 8.5 37.2 10.4 37.2 H13.5 C15 37.2 16.2 38.2 16.5 39.6 L17.1 42.2 C17.3 43.3 16.9 44.4 16 45.1 L14.7 46.1 C15.9 48.4 17.8 50.3 20.1 51.5 L21.1 50.2 C21.8 49.3 22.9 48.9 24 49.1 L26.6 49.7 C28 50 29 51.2 29 52.7 V55.8 C29 57.7 27.6 59.2 25.7 59.2 C15.4 59.2 7 50.8 7 40.5 Z"
+        fill="#e2be6c"
+        stroke="#0e271a"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 export default function AuthPages({
   mode,
   onUserChange,
@@ -3527,7 +3632,9 @@ export default function AuthPages({
                     className="account-card-item account-card-item--admin-highlight"
                     onClick={() => switchTab('admin-inquiries')}
                   >
-                    <span className="account-card-logo" aria-hidden="true">💎</span>
+                    <span className="account-card-logo" aria-hidden="true">
+                      <CustomerInquiriesLogo size={56} />
+                    </span>
                     <h3>Diamond Customer Inquiries</h3>
                   </button>
                 )}
@@ -4798,7 +4905,10 @@ export default function AuthPages({
             <div className="tab-content tab-content--admin-orders">
               <div className="admin-orders-header">
                 <div>
-                  <h2>💎 Diamond Customer Inquiries</h2>
+                  <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <CustomerInquiriesLogo size={28} />
+                    <span>Diamond Customer Inquiries</span>
+                  </h2>
                 </div>
                 <button
                   type="button"
