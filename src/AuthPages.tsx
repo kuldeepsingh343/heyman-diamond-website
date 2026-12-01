@@ -8,7 +8,7 @@ import { computeAudiencePricingDraft, validateRowDiscount } from './discountHelp
 import { sanitizeAdminDiamonds } from './inventoryUtils'
 
 type Mode = 'signup-customer' | 'signup-dealer' | 'signin' | 'account' | 'admin' | 'forgot-password' | 'reset-password'
-type AccountTab = 'overview' | 'catalog' | 'cart' | 'profile' | 'orders' | 'admin-orders' | 'admin-inquiries' | 'tools' | 'dealers' | 'offers' | 'reviews' | 'team'
+type AccountTab = 'overview' | 'cart' | 'profile' | 'orders' | 'admin-orders' | 'admin-inquiries' | 'tools' | 'dealers' | 'offers' | 'reviews' | 'team'
 
 export interface AdminInquiryItem {
   id: string
@@ -576,14 +576,13 @@ export default function AuthPages({
   const [activeTab, setActiveTab] = useState<AccountTab>(() => {
     if (typeof window !== 'undefined') {
       const savedTab = localStorage.getItem('hmd_active_tab') as AccountTab | null
-      if (savedTab && ['overview', 'catalog', 'cart', 'profile', 'orders', 'tools', 'dealers', 'promotions'].includes(savedTab)) {
+      if (savedTab && ['overview', 'cart', 'profile', 'orders', 'tools', 'dealers', 'promotions'].includes(savedTab)) {
         localStorage.removeItem('hmd_active_tab')
         return savedTab
       }
     }
     return mode === 'admin' ? 'tools' : 'overview'
   })
-  const [addedCatalogSku, setAddedCatalogSku] = useState<string | null>(null)
 
   // ── signup / signin form state ──────────────────────────────────────────
   const [fullName, setFullName] = useState('')
@@ -617,10 +616,8 @@ export default function AuthPages({
   const [profileSaving, setProfileSaving] = useState(false)
   const [profileMsg, setProfileMsg] = useState<{ text: string; kind: 'info' | 'error' | 'success' } | null>(null)
 
-  // ── catalog / diamond inventory state ───────────────────────────────────
+  // ── catalog pricing sync state (for cart items) ─────────────────────────
   const [catalogItems, setCatalogItems] = useState<DiamondItem[]>([])
-  const [loadingCatalog, setLoadingCatalog] = useState(false)
-  const [selectedShape, setSelectedShape] = useState('all')
 
   // ── cart state ──────────────────────────────────────────────────────────
   const [cart, setCart] = useState<CartItem[]>(() => {
@@ -2284,88 +2281,11 @@ export default function AuthPages({
     updateCart(newCart)
   }
 
-  const addToCart = (diamond: DiamondItem) => {
-    const isApprovedDealer = user?.account_type === 'dealer' && user?.dealer_status === 'approved'
-    const listPrice = isApprovedDealer
-      ? Number(diamond.dealerPrice || diamond.wholesalePrice || diamond.listPrice || diamond.price || 0)
-      : Number(diamond.customerPrice || diamond.listPrice || diamond.price || 0)
-    const discountPrice = diamond.discountPrice != null && Number(diamond.discountPrice) > 0
-      ? Number(diamond.discountPrice)
-      : null
-    const effectivePrice = (discountPrice != null && discountPrice < listPrice)
-      ? discountPrice
-      : Number(diamond.price || listPrice)
-    const discountPercent = diamond.discountPercent != null
-      ? Number(diamond.discountPercent)
-      : (listPrice > effectivePrice ? Math.round(((listPrice - effectivePrice) / listPrice) * 100) : null)
-
-    const existing = cart.find(c => c.sku === diamond.sku)
-    let nextCart: CartItem[]
-    if (existing) {
-      nextCart = cart.map(c => c.sku === diamond.sku
-        ? {
-            ...c,
-            quantity: c.quantity + 1,
-            price: effectivePrice,
-            listPrice: listPrice > effectivePrice ? listPrice : (c.listPrice || listPrice),
-            discountPrice: discountPrice,
-            discountPercent: discountPercent,
-          }
-        : c
-      )
-    } else {
-      nextCart = [
-        ...cart,
-        {
-          ...diamond,
-          price: effectivePrice,
-          listPrice: listPrice > effectivePrice ? listPrice : effectivePrice,
-          discountPrice: discountPrice,
-          discountPercent: discountPercent,
-          quantity: 1,
-        },
-      ]
-    }
-    updateCart(nextCart)
-    setCartMsg({ text: `Added ${diamond.shape} ${diamond.carat}ct (${diamond.sku}) to your cart.`, kind: 'success' })
-
-    setAddedCatalogSku(diamond.sku)
-    setTimeout(() => {
-      setAddedCatalogSku(prev => (prev === diamond.sku ? null : prev))
-    }, 1800)
-
-    const totalItems = nextCart.reduce((sum, i) => sum + (i.quantity || 1), 0)
-    const subtotal = nextCart.reduce((sum, i) => sum + ((i.price || 0) * (i.quantity || 1)), 0)
-
-    window.dispatchEvent(
-      new CustomEvent('hmd-cart-added', {
-        detail: {
-          diamond: {
-            sku: diamond.sku,
-            shape: diamond.shape,
-            carat: diamond.carat,
-            color: diamond.color,
-            clarity: diamond.clarity,
-            cut: diamond.cut || 'Excellent',
-            price: effectivePrice,
-            listPrice: listPrice > effectivePrice ? listPrice : undefined,
-            discountPercent: discountPercent || undefined,
-            certificateNumber: diamond.certificateNumber || '',
-            imageUrl: diamond.imageUrl || null,
-          },
-          totalItems,
-          subtotal,
-        },
-      })
-    )
-  }
-
   const removeFromCart = (sku: string) => {
     updateCart(cart.filter(c => c.sku !== sku))
   }
 
   const loadCatalog = () => {
-    setLoadingCatalog(true)
     const token = localStorage.getItem('hmd_access_token')
     const headers: Record<string, string> = {}
     if (token) headers['Authorization'] = `Bearer ${token}`
@@ -2380,7 +2300,6 @@ export default function AuthPages({
       .catch(err => {
         console.warn('Failed to load catalog:', err)
       })
-      .finally(() => setLoadingCatalog(false))
   }
 
   // Synchronize cart with latest catalog prices and discounts so existing cart items auto-update
@@ -2587,11 +2506,11 @@ export default function AuthPages({
   const switchTab = (tab: AccountTab) => {
     const targetTab = isTabAllowed(tab) ? tab : 'overview'
     setActiveTab(targetTab)
-    if (targetTab === 'catalog' && catalogItems.length === 0) {
-      loadCatalog()
-    }
     if (targetTab === 'cart' && cart.length > 0) {
       setSubmittedQuoteSummary(null)
+      if (catalogItems.length === 0) {
+        loadCatalog()
+      }
     }
     if (targetTab === 'orders') {
       loadOrders()
@@ -2828,7 +2747,7 @@ export default function AuthPages({
   useEffect(() => {
     const handleSwitchTab = () => {
       const savedTab = localStorage.getItem('hmd_active_tab') as AccountTab | null
-      if (savedTab && ['overview', 'catalog', 'cart', 'profile', 'orders', 'tools', 'dealers', 'promotions', 'offers', 'reviews', 'team'].includes(savedTab)) {
+      if (savedTab && ['overview', 'cart', 'profile', 'orders', 'tools', 'dealers', 'promotions', 'offers', 'reviews', 'team'].includes(savedTab)) {
         localStorage.removeItem('hmd_active_tab')
         setActiveTab(savedTab)
       }
@@ -3386,9 +3305,6 @@ export default function AuthPages({
       : item.price
     return sum + (p * (item.quantity || 1))
   }, 0)
-  const filteredCatalog = selectedShape === 'all'
-    ? catalogItems
-    : catalogItems.filter(item => item.shape.toLowerCase() === selectedShape.toLowerCase())
 
   // ── Account Dashboard View (Rendered when signed in and not in password recovery) ──
   if (user && !isForgotPassword && !isResetPassword) {
@@ -3435,13 +3351,6 @@ export default function AuthPages({
               onClick={() => switchTab('overview')}
             >
               Overview
-            </button>
-            <button
-              type="button"
-              className={`account-tab-btn ${effectiveTab === 'catalog' ? 'account-tab-btn--active' : ''}`}
-              onClick={() => switchTab('catalog')}
-            >
-              💎 Diamond Products ({catalogItems.length > 0 ? catalogItems.length : '5+'})
             </button>
             <button
               type="button"
@@ -3632,15 +3541,6 @@ export default function AuthPages({
                 <button
                   type="button"
                   className="account-card-item"
-                  onClick={() => switchTab('catalog')}
-                >
-                  <span className="account-card-logo" aria-hidden="true">💎</span>
-                  <h3>Certified Diamonds</h3>
-                </button>
-
-                <button
-                  type="button"
-                  className="account-card-item"
                   onClick={() => switchTab('cart')}
                 >
                   <span className="account-card-logo" aria-hidden="true">🛒</span>
@@ -3668,116 +3568,7 @@ export default function AuthPages({
             </div>
           )}
 
-          {/* ── TAB 2: PRODUCT CATALOG ── */}
-          {effectiveTab === 'catalog' && (
-            <div className="tab-content tab-content--catalog">
-              <div className="catalog-header-bar">
-                <div>
-                  <h2>Lab-Grown Certified Diamonds</h2>
-                </div>
-
-                <div className="shape-filter-group">
-                  {['all', 'Round', 'Oval', 'Emerald', 'Radiant', 'Pear'].map(s => (
-                    <button
-                      key={s}
-                      type="button"
-                      className={`shape-pill ${selectedShape.toLowerCase() === s.toLowerCase() ? 'shape-pill--active' : ''}`}
-                      onClick={() => setSelectedShape(s)}
-                    >
-                      {s === 'all' ? 'All Shapes' : s}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {cartMsg && (
-                <p className={`auth-status auth-status--${cartMsg.kind}`} style={{ margin: '14px 0' }}>
-                  {cartMsg.text}
-                </p>
-              )}
-
-              {loadingCatalog ? (
-                <p style={{ padding: '30px', textAlign: 'center', color: '#77746b' }}>Loading diamond inventory…</p>
-              ) : (
-                <div className="diamond-products-grid">
-                  {filteredCatalog.map(item => (
-                    <div className="diamond-product-card" key={item.sku}>
-                      <div className="card-media-wrapper" style={{ height: '175px', marginBottom: '12px' }}>
-                        <img
-                          src={getDiamondMedia(item).imageUrl}
-                          alt={`${item.shape} ${item.carat}ct Diamond`}
-                          className="card-diamond-image"
-                          loading="lazy"
-                          onError={(e) => {
-                            e.currentTarget.onerror = null
-                            e.currentTarget.src = '/diamond-placeholder.svg'
-                          }}
-                        />
-                        <div className="card-media-overlay">
-                          {item.videoUrl && (
-                            <span className="card-video-pill">
-                              <svg viewBox="0 0 24 24" fill="currentColor" width="11" height="11" aria-hidden="true">
-                                <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                              </svg>
-                              360° Video
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="diamond-card-badge">{item.lab} Certified</div>
-                      <div className="diamond-card-shape">{item.shape} Diamond</div>
-                      <div className="diamond-card-specs">
-                        <span className="spec-highlight">{item.carat} Carat</span>
-                        <span className="spec-divider">·</span>
-                        <span>Color {item.color}</span>
-                        <span className="spec-divider">·</span>
-                        <span>{item.clarity}</span>
-                        <span className="spec-divider">·</span>
-                        <span>{item.cut}</span>
-                      </div>
-
-                      <div className="diamond-card-details">
-                        <div><strong>Cert #:</strong> {item.certificateNumber}</div>
-                        <div><strong>Dimensions:</strong> {item.measurements || 'Available on request'}</div>
-                        <div><strong>Polish/Symm:</strong> {item.polish || 'Ex'} / {item.symmetry || 'Ex'}</div>
-                        <div><strong>SKU:</strong> {item.sku}</div>
-                      </div>
-
-                      <div className="diamond-card-footer">
-                        {item.listPrice && item.listPrice > item.price ? (
-                          <div className="discount-price-display" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            <span className="price-list-struck" style={{ textDecoration: 'line-through', color: '#888', fontSize: '13px' }}>
-                              ${item.listPrice.toLocaleString()}
-                            </span>
-                            <span className="price-value price-value--discounted" style={{ color: '#b33939', fontWeight: 700, fontSize: '16px' }}>
-                              ${item.price.toLocaleString()}
-                            </span>
-                            {item.discountPercent && (
-                              <span className="discount-tag-badge" style={{ background: '#fee', color: '#b33939', border: '1px solid #f8c8c8', fontSize: '11px', fontWeight: 700, padding: '2px 6px', borderRadius: '3px' }}>
-                                {Math.round(item.discountPercent)}% OFF
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="diamond-card-price">${item.price.toLocaleString()}</div>
-                        )}
-                        <button
-                          type="button"
-                          className={`button-primary add-cart-btn ${addedCatalogSku === item.sku ? 'card-add-btn--added' : ''}`}
-                          onClick={() => addToCart(item)}
-                        >
-                          {addedCatalogSku === item.sku ? '✓ Added to Cart!' : '+ Add to Cart'}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ── TAB 3: CART & SHORTLIST ── */}
+          {/* ── TAB 2: CART & SHORTLIST ── */}
           {effectiveTab === 'cart' && (
             <div className="tab-content tab-content--cart">
               <h2>Your Diamond Cart & Shortlist</h2>
@@ -3837,24 +3628,21 @@ export default function AuthPages({
                     >
                       View in My Orders History →
                     </button>
-                    <button
-                      type="button"
+                    <a
                       className="button-secondary"
-                      onClick={() => {
-                        setSubmittedQuoteSummary(null)
-                        switchTab('catalog')
-                      }}
+                      href="#collection"
+                      onClick={() => setSubmittedQuoteSummary(null)}
                     >
                       Continue Browsing Diamonds
-                    </button>
+                    </a>
                   </div>
                 </div>
               ) : cart.length === 0 ? (
                 <div className="empty-cart-view">
                   <p>Your cart is currently empty.</p>
-                  <button type="button" className="button-primary" onClick={() => switchTab('catalog')}>
+                  <a className="button-primary" href="#collection">
                     Explore Diamond Products
-                  </button>
+                  </a>
                 </div>
               ) : (
                 <div className="cart-table-wrap">
@@ -4251,9 +4039,9 @@ export default function AuthPages({
               ) : orders.length === 0 ? (
                 <div className="empty-orders-view">
                   <p>No past orders or quote requests found for this account.</p>
-                  <button type="button" className="button-primary" onClick={() => switchTab('catalog')}>
+                  <a className="button-primary" href="#collection">
                     Browse Diamond Products
-                  </button>
+                  </a>
                 </div>
               ) : (
                 <div className="orders-table-wrap">
