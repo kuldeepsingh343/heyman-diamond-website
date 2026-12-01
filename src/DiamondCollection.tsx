@@ -707,10 +707,6 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
             Explore our <em>diamond</em> collections.
           </h2>
         </div>
-        <p>
-          From individual certified solitaires to matching pairs and calibrated round melee,
-          browse our live inventory below or contact our sales team for bespoke sourcing.
-        </p>
       </div>
 
       {/* ── 5 Visual Category Cards ── */}
