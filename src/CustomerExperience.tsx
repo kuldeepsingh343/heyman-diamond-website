@@ -11,7 +11,22 @@ export default function CustomerExperience() {
 
       <div className="customer-paths-grid">
         <article className="customer-path-card dealer">
-          <div className="path-icon" aria-hidden="true">◇</div>
+          <div className="path-icon" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.65"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 3h12l4 6-10 13L2 9Z" />
+              <path d="M11 3 8 9l4 13 4-13-3-6" />
+              <path d="M2 9h20" />
+            </svg>
+          </div>
           <h3>Wholesale &amp; Diamond Dealers</h3>
           <p>Dedicated service for jewelry businesses and diamond trade professionals.</p>
           <ul className="path-list">
@@ -23,7 +38,21 @@ export default function CustomerExperience() {
         </article>
 
         <article className="customer-path-card">
-          <div className="path-icon" aria-hidden="true">✧</div>
+          <div className="path-icon" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.65"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="8" r="5" />
+              <path d="M20 21a8 8 0 0 0-16 0" />
+            </svg>
+          </div>
           <h3>General Customers</h3>
           <p>Explore diamond options with personal support and a straightforward buying experience.</p>
           <ul className="path-list">
