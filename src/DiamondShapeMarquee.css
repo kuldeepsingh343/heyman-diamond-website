@@ -1,0 +1,155 @@
+/* ── Specialty Diamond Cuts Infinite Horizontal Marquee ── */
+
+.diamond-marquee-section {
+  position: relative;
+  width: 100%;
+  background: linear-gradient(90deg, #091c12 0%, #112d1e 50%, #091c12 100%);
+  border-top: 1px solid rgba(197, 178, 127, 0.4);
+  border-bottom: 1px solid rgba(197, 178, 127, 0.4);
+  padding: 16px 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+.diamond-marquee-viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 4%,
+    #000 96%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 4%,
+    #000 96%,
+    transparent 100%
+  );
+}
+
+.diamond-marquee-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .diamond-marquee-track {
+    animation: diamond-marquee-rtl 52s linear infinite;
+  }
+
+  .diamond-marquee-viewport:hover .diamond-marquee-track,
+  .diamond-marquee-viewport:focus-within .diamond-marquee-track,
+  .diamond-marquee-track--paused {
+    animation-play-state: paused;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diamond-marquee-viewport {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+@keyframes diamond-marquee-rtl {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.diamond-marquee-group {
+  display: flex;
+  align-items: center;
+  gap: 44px;
+  padding-inline-end: 44px;
+  margin: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.diamond-marquee-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition:
+    transform 200ms ease,
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+.diamond-marquee-item:hover {
+  transform: translateY(-2px);
+  border-color: rgba(226, 190, 108, 0.42);
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.diamond-marquee-thumb {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.diamond-marquee-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+  transition: transform 200ms ease;
+}
+
+.diamond-marquee-item:hover .diamond-marquee-img {
+  transform: scale(1.08);
+}
+
+.diamond-marquee-label {
+  color: #f6f2e8;
+  font-family: 'Plus Jakarta Sans', 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition: color 200ms ease;
+}
+
+.diamond-marquee-item:hover .diamond-marquee-label {
+  color: #e2be6c;
+}
+
+@media (max-width: 760px) {
+  .diamond-marquee-section {
+    padding: 12px 0;
+  }
+
+  .diamond-marquee-group {
+    gap: 28px;
+    padding-inline-end: 28px;
+  }
+
+  .diamond-marquee-thumb {
+    width: 36px;
+    height: 36px;
+  }
+
+  .diamond-marquee-label {
+    font-size: 13px;
+  }
+}

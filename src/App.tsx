@@ -10,6 +10,7 @@ import DiamondCollection from './DiamondCollection'
 import type { UserProfile } from './AuthPages'
 import InstagramReels from './InstagramReels'
 import OffersHero from './OffersHero'
+import DiamondShapeMarquee from './DiamondShapeMarquee'
 import { resolveAuthRoute, normalizeHashFragment, isStaffOrAdmin } from './routeUtils'
 
 export interface AddedToCartEventDetail {
@@ -515,6 +516,8 @@ function App() {
           </p>
         </div>
       </section>
+
+      <DiamondShapeMarquee />
 
       <DiamondCollection currentUser={currentUser} onCartChange={refreshCart} />
 
