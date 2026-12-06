@@ -1,7 +1,7 @@
 import { db, json, bodyJson, supabaseReady, getClientIp } from './shared.mjs'
 import { authenticatedUser } from './auth.mjs'
 import { getEffectiveDiamondPrice } from './inventory.mjs'
-import { sendEmailNotification } from './mailer.mjs'
+import { sendEmailNotification, getNotificationEmail } from './mailer.mjs'
 
 const inquiryRate = new Map()
 const INQUIRY_WINDOW_MS = 60 * 60 * 1000 // 1 hour
@@ -22,6 +22,33 @@ export function resetMemoryInquiries() {
 }
 
 function formatInquiryEmailBody(item) {
+  const isWholesale = item.diamond_sku === 'WHOLESALE-INQUIRY' || item.diamond_details?.inquiryType === 'wholesale'
+  if (isWholesale) {
+    return [
+      '======================================================',
+      'HEY MAN DIAMOND LLC — NEW WHOLESALE & TRADE INQUIRY',
+      '======================================================',
+      '',
+      `Inquiry Number : #INQ-${item.inquiry_number || 'NEW'}`,
+      `Date & Time    : ${new Date().toUTCString()}`,
+      '',
+      'TRADE / BUSINESS CONTACT:',
+      `Full Name      : ${item.customer_name}`,
+      item.diamond_details?.companyName ? `Company / Store: ${item.diamond_details.companyName}` : null,
+      `Email Address  : ${item.customer_email}`,
+      `Phone Number   : ${item.customer_phone || 'Not provided'}`,
+      item.user_id ? `Account User ID: ${item.user_id}` : 'Guest / Direct Trade Inquiry',
+      '',
+      'WHOLESALE REQUIREMENTS & MESSAGE:',
+      '------------------------------------------------------',
+      item.remarks,
+      '------------------------------------------------------',
+      '',
+      'You can view and reply to this wholesale inquiry directly in the Admin Portal under Diamond Inquiries.',
+      'Hey Man Diamond LLC Portal: https://heymandiamond.com/#admin',
+    ].filter(line => line !== null).join('\n')
+  }
+
   return [
     '======================================================',
     'HEY MAN DIAMOND LLC — NEW DIAMOND INQUIRY',
@@ -270,10 +297,15 @@ export async function handleCreateInquiry(req, res) {
   memoryInquiries.unshift(inquiry)
 
   // Dispatch email notification to sales@heymandiamond.com
+  const isWholesaleInquiry = inquiry.diamond_sku === 'WHOLESALE-INQUIRY' || inquiry.diamond_details?.inquiryType === 'wholesale'
+  const companyTag = inquiry.diamond_details?.companyName ? ` (${inquiry.diamond_details.companyName})` : ''
+  const targetSalesEmail = getNotificationEmail()
   sendEmailNotification({
-    to: 'sales@heymandiamond.com',
+    to: targetSalesEmail,
     replyTo: email,
-    subject: `New Diamond Inquiry: ${inquiry.diamond_shape ? `${inquiry.diamond_shape} ` : ''}${inquiry.diamond_carat ? `${inquiry.diamond_carat}ct ` : ''}(${inquiry.diamond_sku}) from ${name}`,
+    subject: isWholesaleInquiry
+      ? `New Wholesale & Trade Inquiry${companyTag} from ${name}`
+      : `New Diamond Inquiry: ${inquiry.diamond_shape ? `${inquiry.diamond_shape} ` : ''}${inquiry.diamond_carat ? `${inquiry.diamond_carat}ct ` : ''}(${inquiry.diamond_sku}) from ${name}`,
     text: formatInquiryEmailBody(inquiry),
   }).catch(err => console.warn('[Mailer:Inquiry Error]', err.message))
 
@@ -612,7 +644,7 @@ export async function handleCreateQuote(req, res) {
 
   // Dispatch email notification with complete order details to sales@heymandiamond.com
   sendEmailNotification({
-    to: 'sales@heymandiamond.com',
+    to: getNotificationEmail(),
     replyTo: email,
     subject: hasCustomOffer
       ? `New Order Offer (#Q-${finalQuoteNumber}): $${Number(totalEstimated).toLocaleString()} from ${name}`

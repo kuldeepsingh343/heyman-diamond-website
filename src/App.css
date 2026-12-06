@@ -548,6 +548,14 @@ button:focus-visible {
   margin-bottom: 0;
 }
 
+.section-heading:not(:has(> p))>div {
+  width: 100%;
+}
+
+.section-heading:not(:has(> p)) h2 {
+  max-width: none;
+}
+
 .section-heading>p {
   max-width: 330px;
   margin: 0 0 4px;

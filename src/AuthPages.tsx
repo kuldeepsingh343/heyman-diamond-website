@@ -27,6 +27,8 @@ export interface AdminInquiryItem {
     lab?: string
     imageUrl?: string
     audience?: string
+    inquiryType?: string
+    companyName?: string | null
   }
   customer_name: string
   customer_email: string
@@ -837,6 +839,38 @@ export default function AuthPages({
   const [adminReplySubmitting, setAdminReplySubmitting] = useState(false)
   const [adminInquiryMsg, setAdminInquiryMsg] = useState<{ text: string; kind: 'info' | 'error' | 'success' } | null>(null)
 
+  // ── Admin Email Notification Settings State (sales@heymandiamond.com) ───
+  const [emailConfigStatus, setEmailConfigStatus] = useState<{
+    configured: boolean
+    activeProvider: string
+    providerPref: string
+    notificationEmail: string
+    fromEmail: string
+    hasResendKey: boolean
+    hasBrevoKey: boolean
+    hasSendgridKey: boolean
+    smtpHost: string
+    smtpPort: number
+    smtpUser: string
+    hasSmtpPass: boolean
+    smtpSecure: boolean
+  } | null>(null)
+  const [showEmailConfigPanel, setShowEmailConfigPanel] = useState(false)
+  const [emailProviderInput, setEmailProviderInput] = useState<'auto' | 'brevo' | 'resend' | 'sendgrid' | 'smtp'>('brevo')
+  const [emailNotifTarget, setEmailNotifTarget] = useState('sales@heymandiamond.com')
+  const [emailFromInput, setEmailFromInput] = useState('sales@heymandiamond.com')
+  const [emailBrevoKeyInput, setEmailBrevoKeyInput] = useState('')
+  const [emailResendKeyInput, setEmailResendKeyInput] = useState('')
+  const [emailSendgridKeyInput, setEmailSendgridKeyInput] = useState('')
+  const [emailSmtpHostInput, setEmailSmtpHostInput] = useState('')
+  const [emailSmtpPortInput, setEmailSmtpPortInput] = useState('587')
+  const [emailSmtpUserInput, setEmailSmtpUserInput] = useState('')
+  const [emailSmtpPassInput, setEmailSmtpPassInput] = useState('')
+  const [emailSmtpSecureInput, setEmailSmtpSecureInput] = useState(false)
+  const [savingEmailConfig, setSavingEmailConfig] = useState(false)
+  const [testingEmailConfig, setTestingEmailConfig] = useState(false)
+  const [emailConfigMsg, setEmailConfigMsg] = useState<{ text: string; kind: 'info' | 'error' | 'success' } | null>(null)
+
   // ── forgot & reset password state ────────────────────────────────────────
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -962,6 +996,11 @@ export default function AuthPages({
     isSuperAdmin || (isUserAdmin && (user?.permissions ? Boolean(user.permissions.can_manage_inventory) : true))
   )
   const canBulkEditPrices = Boolean(user?.role === 'super_admin' || user?.role === 'admin')
+  const canManageEmailAlerts = Boolean(isSuperAdmin || user?.role === 'super_admin' || user?.role === 'admin')
+  const pendingDealerCount = dealerApps.filter(a => a.status === 'pending_review').length
+  const unrepliedReviewsCount = adminReviews.filter(
+    r => !r.reply && r.status !== 'hidden' && !String(r.id).startsWith('sample-')
+  ).length
   const hasOrdersPerm = Boolean(
     !isUserAdmin || isSuperAdmin || (user?.permissions ? Boolean(user.permissions.can_manage_orders) : true)
   )
@@ -2644,6 +2683,110 @@ export default function AuthPages({
     }
   }
 
+  const loadAdminEmailConfig = useCallback(() => {
+    const token = localStorage.getItem('hmd_access_token')
+    fetch('/api/admin/email/status', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!data || typeof data.configured !== 'boolean') return
+        setEmailConfigStatus(data)
+        if (data.notificationEmail) setEmailNotifTarget(data.notificationEmail)
+        if (data.fromEmail) setEmailFromInput(data.fromEmail)
+        if (data.activeProvider && data.activeProvider !== 'none') {
+          setEmailProviderInput(data.activeProvider)
+        } else if (data.providerPref && ['auto', 'brevo', 'resend', 'sendgrid', 'smtp'].includes(data.providerPref)) {
+          setEmailProviderInput(data.providerPref === 'auto' ? 'brevo' : data.providerPref)
+        }
+        if (data.smtpHost) setEmailSmtpHostInput(data.smtpHost)
+        if (data.smtpPort) setEmailSmtpPortInput(String(data.smtpPort))
+        if (data.smtpUser) setEmailSmtpUserInput(data.smtpUser)
+        setEmailSmtpSecureInput(Boolean(data.smtpSecure))
+      })
+      .catch(() => {})
+  }, [])
+
+  async function handleSaveAdminEmailConfig(e: FormEvent) {
+    e.preventDefault()
+    setSavingEmailConfig(true)
+    setEmailConfigMsg(null)
+    const token = localStorage.getItem('hmd_access_token')
+    const payload: Record<string, unknown> = {
+      provider: emailProviderInput,
+      notificationEmail: emailNotifTarget.trim() || 'sales@heymandiamond.com',
+      fromEmail: emailFromInput.trim() || 'sales@heymandiamond.com',
+      smtpHost: emailSmtpHostInput.trim(),
+      smtpPort: Number(emailSmtpPortInput) || 587,
+      smtpUser: emailSmtpUserInput.trim(),
+      smtpSecure: emailSmtpSecureInput,
+    }
+    if (emailBrevoKeyInput.trim()) payload.brevoApiKey = emailBrevoKeyInput.trim()
+    if (emailResendKeyInput.trim()) payload.resendApiKey = emailResendKeyInput.trim()
+    if (emailSendgridKeyInput.trim()) payload.sendgridApiKey = emailSendgridKeyInput.trim()
+    if (emailSmtpPassInput.trim()) payload.smtpPass = emailSmtpPassInput.trim()
+
+    try {
+      const res = await fetch('/api/admin/email/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token || ''}`,
+        },
+        body: JSON.stringify(payload),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setEmailConfigMsg({ text: data.error || 'Failed to save email settings.', kind: 'error' })
+        return
+      }
+      setEmailBrevoKeyInput('')
+      setEmailResendKeyInput('')
+      setEmailSendgridKeyInput('')
+      setEmailSmtpPassInput('')
+      setEmailConfigMsg({
+        text: data.message || 'Email notification settings saved.',
+        kind: data.configured ? 'success' : 'info',
+      })
+      loadAdminEmailConfig()
+    } catch {
+      setEmailConfigMsg({ text: 'Network error while saving email settings.', kind: 'error' })
+    } finally {
+      setSavingEmailConfig(false)
+    }
+  }
+
+  async function handleSendTestEmail() {
+    setTestingEmailConfig(true)
+    setEmailConfigMsg(null)
+    const token = localStorage.getItem('hmd_access_token')
+    try {
+      const res = await fetch('/api/admin/email/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token || ''}`,
+        },
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.sent) {
+        setEmailConfigMsg({
+          text: data.error || 'Failed to send test email. Please check your credentials and click Save Settings first.',
+          kind: 'error',
+        })
+        return
+      }
+      setEmailConfigMsg({
+        text: data.message || `Test email sent to ${data.recipient || emailNotifTarget}!`,
+        kind: 'success',
+      })
+    } catch {
+      setEmailConfigMsg({ text: 'Network error while sending test email.', kind: 'error' })
+    } finally {
+      setTestingEmailConfig(false)
+    }
+  }
+
   const isTabAllowed = useCallback((tab: AccountTab): boolean => {
     if (!isUserAdmin) return true
     if (tab === 'orders') return true
@@ -2834,6 +2977,9 @@ export default function AuthPages({
     const token = localStorage.getItem('hmd_access_token')
     if (user && (mode === 'admin' || isUserAdmin)) {
       fetchLatestBulkBatch()
+      if (hasOrdersPerm) loadAdminQuotes()
+      loadAdminInquiries()
+      if (canManageEmailAlerts) loadAdminEmailConfig()
 
       fetch('/api/admin/dealer-applications', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -2878,7 +3024,7 @@ export default function AuthPages({
     return () => {
       ignore = true
     }
-  }, [user, mode, isUserAdmin, isSuperAdmin, fetchLatestBulkBatch])
+  }, [user, mode, isUserAdmin, isSuperAdmin, hasOrdersPerm, canManageEmailAlerts, fetchLatestBulkBatch, loadAdminQuotes, loadAdminInquiries, loadAdminEmailConfig])
 
   useEffect(() => {
     if (!bulkModal) return
@@ -3462,6 +3608,276 @@ export default function AuthPages({
     return sum + (p * (item.quantity || 1))
   }, 0)
 
+  const renderEmailAlertBanner = () => {
+    if (!isUserAdmin || !canManageEmailAlerts) return null
+    const isConfigured = Boolean(emailConfigStatus?.configured)
+    const targetAddr = emailConfigStatus?.notificationEmail || emailNotifTarget || 'sales@heymandiamond.com'
+    const activeProv = emailConfigStatus?.activeProvider && emailConfigStatus.activeProvider !== 'none'
+      ? emailConfigStatus.activeProvider.toUpperCase()
+      : null
+
+    return (
+      <div className="admin-email-alert-wrap">
+        <div className={`admin-email-alert-bar ${isConfigured ? 'admin-email-alert-bar--active' : 'admin-email-alert-bar--unconfigured'}`}>
+          <div className="admin-email-alert-info">
+            <span aria-hidden="true">{isConfigured ? '📧' : '⚠️'}</span>
+            {isConfigured ? (
+              <span>
+                <strong>Email Alerts Active:</strong> Orders, Diamond Inquiries, Wholesale Inquiries &amp; Reviews send to{' '}
+                <strong>{targetAddr}</strong> {activeProv ? `(${activeProv})` : ''}
+              </span>
+            ) : (
+              <span>
+                <strong>Connect Email Delivery ({targetAddr}):</strong> Admin Panel alerts are live. Add your email API key or SMTP credentials to receive instant inbox notifications.
+              </span>
+            )}
+          </div>
+          <div className="admin-email-alert-actions">
+            {isConfigured && (
+              <button
+                type="button"
+                className="admin-email-mini-btn"
+                onClick={handleSendTestEmail}
+                disabled={testingEmailConfig}
+              >
+                {testingEmailConfig ? 'Sending…' : '📨 Send Test Email'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`admin-email-mini-btn ${!isConfigured ? 'admin-email-mini-btn--primary' : ''}`}
+              aria-expanded={showEmailConfigPanel}
+              onClick={() => {
+                setShowEmailConfigPanel(prev => !prev)
+                setEmailConfigMsg(null)
+              }}
+            >
+              {showEmailConfigPanel ? '✕ Close Settings' : isConfigured ? '⚙️ Email Settings' : '⚙️ Setup Email Alerts'}
+            </button>
+          </div>
+        </div>
+
+        {emailConfigMsg && !showEmailConfigPanel && (
+          <p className={`auth-status auth-status--${emailConfigMsg.kind}`} role="status" aria-live="polite" style={{ marginTop: '8px' }}>
+            {emailConfigMsg.text}
+          </p>
+        )}
+
+        {showEmailConfigPanel && (
+          <form className="admin-email-config-panel" onSubmit={handleSaveAdminEmailConfig} aria-label="Email notification delivery settings">
+            <h4>Email Notification Settings — {targetAddr}</h4>
+            <p className="admin-email-config-hint">
+              Automatically emails <strong>{targetAddr}</strong> for every Website Order, Diamond Inquiry, Wholesale &amp; Trade Inquiry, and Customer Review.
+              {' '}<strong>Render Cloud note:</strong> Brevo or Resend (HTTPS port 443) is recommended because Render blocks raw SMTP ports 465/587 on free tiers. Set the same key in Render Environment Variables to keep it permanent across deploys.
+            </p>
+
+            {emailConfigMsg && (
+              <p className={`auth-status auth-status--${emailConfigMsg.kind}`} role="status" aria-live="polite" style={{ marginBottom: '14px' }}>
+                {emailConfigMsg.text}
+              </p>
+            )}
+
+            <div className="admin-email-config-grid">
+              <div className="admin-email-field">
+                <label htmlFor="admin-email-provider">Email Delivery Provider</label>
+                <select
+                  id="admin-email-provider"
+                  name="provider"
+                  value={emailProviderInput}
+                  onChange={e => setEmailProviderInput(e.target.value as 'auto' | 'brevo' | 'resend' | 'sendgrid' | 'smtp')}
+                >
+                  <option value="brevo">Brevo HTTPS API (Recommended — Free 300/day)</option>
+                  <option value="resend">Resend HTTPS API (Port 443)</option>
+                  <option value="sendgrid">SendGrid HTTPS API (Port 443)</option>
+                  <option value="smtp">Direct SMTP (Microsoft 365 / Gmail / Port 2525)</option>
+                  <option value="auto">Auto-Detect Configured Provider</option>
+                </select>
+              </div>
+
+              <div className="admin-email-field">
+                <label htmlFor="admin-notif-email">Alert Recipient Email</label>
+                <input
+                  id="admin-notif-email"
+                  name="notificationEmail"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={emailNotifTarget}
+                  onChange={e => setEmailNotifTarget(e.target.value)}
+                />
+              </div>
+
+              <div className="admin-email-field">
+                <label htmlFor="admin-from-email">Verified Sender (&ldquo;From&rdquo;) Email</label>
+                <input
+                  id="admin-from-email"
+                  name="fromEmail"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={emailFromInput}
+                  onChange={e => setEmailFromInput(e.target.value)}
+                />
+              </div>
+
+              {(emailProviderInput === 'brevo' || emailProviderInput === 'auto') && (
+                <div className="admin-email-field">
+                  <label htmlFor="admin-brevo-key">
+                    Brevo API Key {emailConfigStatus?.hasBrevoKey ? '(✓ Key saved)' : ''}
+                  </label>
+                  <input
+                    id="admin-brevo-key"
+                    name="brevoApiKey"
+                    type="password"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder={emailConfigStatus?.hasBrevoKey ? '•••••••• (leave blank to keep existing)' : 'xkeysib-...'}
+                    value={emailBrevoKeyInput}
+                    onChange={e => setEmailBrevoKeyInput(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {(emailProviderInput === 'resend' || emailProviderInput === 'auto') && (
+                <div className="admin-email-field">
+                  <label htmlFor="admin-resend-key">
+                    Resend API Key {emailConfigStatus?.hasResendKey ? '(✓ Key saved)' : ''}
+                  </label>
+                  <input
+                    id="admin-resend-key"
+                    name="resendApiKey"
+                    type="password"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder={emailConfigStatus?.hasResendKey ? '•••••••• (leave blank to keep existing)' : 're_...'}
+                    value={emailResendKeyInput}
+                    onChange={e => setEmailResendKeyInput(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {emailProviderInput === 'sendgrid' && (
+                <div className="admin-email-field">
+                  <label htmlFor="admin-sendgrid-key">
+                    SendGrid API Key {emailConfigStatus?.hasSendgridKey ? '(✓ Key saved)' : ''}
+                  </label>
+                  <input
+                    id="admin-sendgrid-key"
+                    name="sendgridApiKey"
+                    type="password"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder={emailConfigStatus?.hasSendgridKey ? '•••••••• (leave blank to keep existing)' : 'SG....'}
+                    value={emailSendgridKeyInput}
+                    onChange={e => setEmailSendgridKeyInput(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {emailProviderInput === 'smtp' && (
+                <>
+                  <div className="admin-email-field">
+                    <label htmlFor="admin-smtp-host">SMTP Host</label>
+                    <input
+                      id="admin-smtp-host"
+                      name="smtpHost"
+                      type="text"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="smtp.office365.com or smtp.gmail.com"
+                      value={emailSmtpHostInput}
+                      onChange={e => setEmailSmtpHostInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="admin-email-field">
+                    <label htmlFor="admin-smtp-port">SMTP Port</label>
+                    <input
+                      id="admin-smtp-port"
+                      name="smtpPort"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="587, 465, or 2525"
+                      value={emailSmtpPortInput}
+                      onChange={e => setEmailSmtpPortInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="admin-email-field">
+                    <label htmlFor="admin-smtp-user">SMTP Username</label>
+                    <input
+                      id="admin-smtp-user"
+                      name="smtpUser"
+                      type="text"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="sales@heymandiamond.com"
+                      value={emailSmtpUserInput}
+                      onChange={e => setEmailSmtpUserInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="admin-email-field">
+                    <label htmlFor="admin-smtp-pass">
+                      SMTP Password / App Password {emailConfigStatus?.hasSmtpPass ? '(✓ Saved)' : ''}
+                    </label>
+                    <input
+                      id="admin-smtp-pass"
+                      name="smtpPass"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder={emailConfigStatus?.hasSmtpPass ? '•••••••• (leave blank to keep existing)' : 'App password'}
+                      value={emailSmtpPassInput}
+                      onChange={e => setEmailSmtpPassInput(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {emailProviderInput === 'smtp' && (
+              <div className="admin-email-checkbox-row">
+                <input
+                  id="admin-smtp-secure"
+                  name="smtpSecure"
+                  type="checkbox"
+                  checked={emailSmtpSecureInput}
+                  onChange={e => setEmailSmtpSecureInput(e.target.checked)}
+                />
+                <label htmlFor="admin-smtp-secure">Use Implicit SSL/TLS (enable for Port 465; leave unchecked for STARTTLS on Port 587/2525)</label>
+              </div>
+            )}
+
+            <div className="admin-email-form-actions">
+              <button type="submit" className="button-primary" disabled={savingEmailConfig}>
+                {savingEmailConfig ? 'Saving…' : 'Save Email Settings'}
+              </button>
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={handleSendTestEmail}
+                disabled={testingEmailConfig || savingEmailConfig}
+              >
+                {testingEmailConfig ? 'Sending Test…' : `📨 Send Test Email to ${emailNotifTarget || 'sales@heymandiamond.com'}`}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    )
+  }
+
   // ── Account Dashboard View (Rendered when signed in and not in password recovery) ──
   if (user && !isForgotPassword && !isResetPassword) {
     return (
@@ -3591,7 +4007,7 @@ export default function AuthPages({
                 className={`account-tab-btn ${effectiveTab === 'reviews' ? 'account-tab-btn--active' : ''}`}
                 onClick={() => switchTab('reviews')}
               >
-                ⭐ Reviews & Replies {adminReviews.length > 0 ? `(${adminReviews.length})` : ''}
+                ⭐ Reviews &amp; Replies {unrepliedReviewsCount > 0 ? `(${unrepliedReviewsCount} new)` : adminReviews.length > 0 ? `(${adminReviews.length})` : ''}
               </button>
             )}
             {isSuperAdmin && (
@@ -3614,6 +4030,8 @@ export default function AuthPages({
                 </p>
               )}
 
+              {renderEmailAlertBanner()}
+
               <div className="account-cards-grid">
                 {isUserAdmin && hasOrdersPerm && (
                   <button
@@ -3621,6 +4039,11 @@ export default function AuthPages({
                     className="account-card-item account-card-item--admin-highlight"
                     onClick={() => switchTab('admin-orders')}
                   >
+                    {adminQuotesUnread > 0 && (
+                      <span className="account-card-badge">
+                        {adminQuotesUnread} <span className="visually-hidden">pending</span>
+                      </span>
+                    )}
                     <span className="account-card-logo" aria-hidden="true">📦</span>
                     <h3>Orders &amp; Price Quotes from Website</h3>
                   </button>
@@ -3632,6 +4055,11 @@ export default function AuthPages({
                     className="account-card-item account-card-item--admin-highlight"
                     onClick={() => switchTab('admin-inquiries')}
                   >
+                    {adminInquiriesUnread > 0 && (
+                      <span className="account-card-badge">
+                        {adminInquiriesUnread} <span className="visually-hidden">pending</span>
+                      </span>
+                    )}
                     <span className="account-card-logo" aria-hidden="true">
                       <CustomerInquiriesLogo size={56} />
                     </span>
@@ -3658,6 +4086,11 @@ export default function AuthPages({
                     className="account-card-item account-card-item--admin-highlight"
                     onClick={() => switchTab('dealers')}
                   >
+                    {pendingDealerCount > 0 && (
+                      <span className="account-card-badge">
+                        {pendingDealerCount} <span className="visually-hidden">pending</span>
+                      </span>
+                    )}
                     <span className="account-card-logo" aria-hidden="true">🏢</span>
                     <h3>Dealer Account Approvals</h3>
                   </button>
@@ -3669,6 +4102,11 @@ export default function AuthPages({
                     className="account-card-item account-card-item--admin-highlight"
                     onClick={() => switchTab('reviews')}
                   >
+                    {unrepliedReviewsCount > 0 && (
+                      <span className="account-card-badge">
+                        {unrepliedReviewsCount} <span className="visually-hidden">awaiting reply</span>
+                      </span>
+                    )}
                     <span className="account-card-logo" aria-hidden="true">
                       <CustomerReviewsLogo size={56} />
                     </span>
@@ -4357,6 +4795,8 @@ export default function AuthPages({
                 </button>
               </div>
 
+              {renderEmailAlertBanner()}
+
               {adminQuoteMsg && (
                 <p className={`auth-status auth-status--${adminQuoteMsg.kind}`} style={{ margin: '14px 0' }}>
                   {adminQuoteMsg.text}
@@ -4920,6 +5360,8 @@ export default function AuthPages({
                 </button>
               </div>
 
+              {renderEmailAlertBanner()}
+
               {adminInquiryMsg && (
                 <p className={`auth-status auth-status--${adminInquiryMsg.kind}`} style={{ margin: '14px 0' }}>
                   {adminInquiryMsg.text}
@@ -4953,6 +5395,7 @@ export default function AuthPages({
                   {[
                     { key: 'all', label: 'All Inquiries', count: adminInquiries.length },
                     { key: 'new', label: '⚡ New / Pending', count: adminInquiries.filter(i => i.status === 'new' || i.status === 'in_progress').length },
+                    { key: 'wholesale', label: '🏢 Wholesale & Trade', count: adminInquiries.filter(i => i.diamond_sku === 'WHOLESALE-INQUIRY' || i.diamond_details?.inquiryType === 'wholesale').length },
                     { key: 'replied', label: '💬 Replied', count: adminInquiries.filter(i => i.status === 'replied').length },
                     { key: 'closed', label: '✕ Closed', count: adminInquiries.filter(i => i.status === 'closed').length },
                   ].map(f => (
@@ -4977,8 +5420,10 @@ export default function AuthPages({
               ) : (
                 (() => {
                   const filtered = adminInquiries.filter(item => {
+                    const isWholesaleItem = item.diamond_sku === 'WHOLESALE-INQUIRY' || item.diamond_details?.inquiryType === 'wholesale'
+                    if (adminInquiryFilter === 'wholesale' && !isWholesaleItem) return false
                     if (adminInquiryFilter === 'new' && item.status !== 'new' && item.status !== 'in_progress') return false
-                    if (adminInquiryFilter !== 'all' && adminInquiryFilter !== 'new' && item.status !== adminInquiryFilter) return false
+                    if (adminInquiryFilter !== 'all' && adminInquiryFilter !== 'new' && adminInquiryFilter !== 'wholesale' && item.status !== adminInquiryFilter) return false
 
                     if (adminInquirySearch.trim()) {
                       const term = adminInquirySearch.trim().toLowerCase()
@@ -4986,9 +5431,10 @@ export default function AuthPages({
                       const inName = (item.customer_name || '').toLowerCase().includes(term)
                       const inEmail = (item.customer_email || '').toLowerCase().includes(term)
                       const inPhone = (item.customer_phone || '').toLowerCase().includes(term)
+                      const inCompany = (item.diamond_details?.companyName || '').toLowerCase().includes(term)
                       const inRemarks = (item.remarks || '').toLowerCase().includes(term)
                       const inNum = String(item.inquiry_number || '').includes(term)
-                      if (!inSku && !inName && !inEmail && !inPhone && !inRemarks && !inNum) return false
+                      if (!inSku && !inName && !inEmail && !inPhone && !inCompany && !inRemarks && !inNum) return false
                     }
                     return true
                   })
@@ -5038,19 +5484,32 @@ export default function AuthPages({
                                     )}
                                   </td>
                                   <td>
-                                    <div style={{ fontWeight: 700, color: '#1f1e1a' }}>SKU: {inq.diamond_sku}</div>
-                                    <div style={{ fontSize: '12px', color: '#4a463a' }}>
-                                      {inq.diamond_shape ? `${inq.diamond_shape} ` : ''}
-                                      {inq.diamond_carat ? `${inq.diamond_carat}ct ` : ''}
-                                    </div>
-                                    <div style={{ fontSize: '11.5px', color: '#757062' }}>
-                                      {inq.diamond_color ? `Color: ${inq.diamond_color} · ` : ''}
-                                      {inq.diamond_clarity ? `Clarity: ${inq.diamond_clarity}` : ''}
-                                    </div>
-                                    {inq.diamond_price && (
-                                      <div style={{ fontSize: '12px', fontWeight: 600, color: '#0f5132' }}>
-                                        ${Number(inq.diamond_price).toLocaleString()}
-                                      </div>
+                                    {(inq.diamond_sku === 'WHOLESALE-INQUIRY' || inq.diamond_details?.inquiryType === 'wholesale') ? (
+                                      <>
+                                        <span className="admin-wholesale-inquiry-badge">🏢 Wholesale &amp; Trade Inquiry</span>
+                                        {inq.diamond_details?.companyName && (
+                                          <div style={{ fontSize: '12px', fontWeight: 600, color: '#3b372c', marginTop: '4px' }}>
+                                            Company: {inq.diamond_details.companyName}
+                                          </div>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <div style={{ fontWeight: 700, color: '#1f1e1a' }}>SKU: {inq.diamond_sku}</div>
+                                        <div style={{ fontSize: '12px', color: '#4a463a' }}>
+                                          {inq.diamond_shape ? `${inq.diamond_shape} ` : ''}
+                                          {inq.diamond_carat ? `${inq.diamond_carat}ct ` : ''}
+                                        </div>
+                                        <div style={{ fontSize: '11.5px', color: '#757062' }}>
+                                          {inq.diamond_color ? `Color: ${inq.diamond_color} · ` : ''}
+                                          {inq.diamond_clarity ? `Clarity: ${inq.diamond_clarity}` : ''}
+                                        </div>
+                                        {inq.diamond_price && (
+                                          <div style={{ fontSize: '12px', fontWeight: 600, color: '#0f5132' }}>
+                                            ${Number(inq.diamond_price).toLocaleString()}
+                                          </div>
+                                        )}
+                                      </>
                                     )}
                                   </td>
                                   <td>
@@ -7087,6 +7546,8 @@ export default function AuthPages({
                     {loadingReviews ? 'Refreshing…' : '🔄 Refresh Reviews'}
                   </button>
                 </div>
+
+                {renderEmailAlertBanner()}
 
                 {reviewMsg && (
                   <p className={`auth-status auth-status--${reviewMsg.kind}`} style={{ margin: '14px 0' }}>

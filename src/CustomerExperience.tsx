@@ -6,7 +6,6 @@ export default function CustomerExperience() {
           <div className="eyebrow"><span className="eyebrow-line" />A BETTER WAY TO BUY DIAMONDS</div>
           <h2 id="customer-paths-title">Made for your <em>kind of business.</em></h2>
         </div>
-        <p>Whether you are sourcing for a jewelry business or choosing a diamond for yourself, start with the experience designed for you.</p>
       </div>
 
       <div className="customer-paths-grid">

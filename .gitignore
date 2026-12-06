@@ -30,6 +30,8 @@ dist-ssr
 !.env.example
 .flomiz_config.json
 *.flomiz_config.json
+.email_config.json
+*.email_config.json
 .inventory_local.json
 *.inventory_local.json
 

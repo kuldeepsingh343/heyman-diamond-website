@@ -4,6 +4,13 @@ import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
+  isMailerConfigured,
+  handleGetEmailConfigStatus,
+  handleSaveEmailConfig,
+  handleTestEmailConfig,
+} from './services/mailer.mjs'
+
+import {
   PORT,
   DIST_DIR,
   json,
@@ -137,6 +144,7 @@ const server = createServer(async (req, res) => {
         status: 'ok',
         databaseConfigured: supabaseReady(),
         flomizConfigured: isFlomizConfigured(),
+        emailConfigured: isMailerConfigured(),
         instagramConfigured: Boolean(process.env.INSTAGRAM_ACCOUNT_ID && process.env.INSTAGRAM_ACCESS_TOKEN),
         note: 'Configuration presence only; provider credentials and connectivity are not verified by this endpoint.',
       })
@@ -424,6 +432,19 @@ const server = createServer(async (req, res) => {
         if (req.method === 'DELETE' && (/^\/api\/admin\/users\/[a-zA-Z0-9_-]+$/i.test(url.pathname) || /^\/api\/admin\/staff\/[a-zA-Z0-9_-]+$/i.test(url.pathname))) {
           const id = url.pathname.split('/').pop()
           return await handleDeleteStaffUser(req, res, admin, id)
+        }
+      }
+
+      // Admin Email Notification Settings & Test Endpoint
+      if (url.pathname.startsWith('/api/admin/email')) {
+        if (req.method === 'GET' && url.pathname === '/api/admin/email/status') {
+          return handleGetEmailConfigStatus(req, res, admin)
+        }
+        if (req.method === 'POST' && url.pathname === '/api/admin/email/config') {
+          return await handleSaveEmailConfig(req, res, admin)
+        }
+        if (req.method === 'POST' && url.pathname === '/api/admin/email/test') {
+          return await handleTestEmailConfig(req, res, admin)
         }
       }
 
