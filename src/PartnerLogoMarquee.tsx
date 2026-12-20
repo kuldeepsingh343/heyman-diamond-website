@@ -7,9 +7,6 @@ export { PARTNER_LOGOS } from './partnerMarqueeData'
 
 export default function PartnerLogoMarquee() {
   const [isPaused, setIsPaused] = useState(false)
-  const [isHovered, setIsHovered] = useState(false)
-
-  const trackPaused = isPaused || isHovered
 
   return (
     <section
@@ -22,39 +19,15 @@ export default function PartnerLogoMarquee() {
           <span>CERTIFIED &amp; AFFILIATED WITH</span>
           <span className="partner-marquee-line" aria-hidden="true" />
         </div>
-
-        <button
-          type="button"
-          className="partner-marquee-toggle"
-          onClick={() => setIsPaused((prev) => !prev)}
-          aria-label={isPaused ? 'Play affiliations marquee' : 'Pause affiliations marquee'}
-        >
-          {isPaused ? (
-            <>
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-                <polygon points="6 4 20 12 6 20 6 4" />
-              </svg>
-              <span>Play</span>
-            </>
-          ) : (
-            <>
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-                <rect x="6" y="4" width="4" height="16" rx="1" />
-                <rect x="14" y="4" width="4" height="16" rx="1" />
-              </svg>
-              <span>Pause</span>
-            </>
-          )}
-        </button>
       </div>
 
       <div
         className="partner-marquee-viewport"
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
+        onMouseEnter={() => setIsPaused(true)}
+        onMouseLeave={() => setIsPaused(false)}
       >
         <div
-          className={`partner-marquee-track ${trackPaused ? 'partner-marquee-track--paused' : ''}`}
+          className={`partner-marquee-track ${isPaused ? 'partner-marquee-track--paused' : ''}`}
         >
           <div className="partner-marquee-group">
             <ul
