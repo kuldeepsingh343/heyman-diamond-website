@@ -743,7 +743,7 @@ export default function AuthPages({
         return savedTab
       }
     }
-    return mode === 'admin' ? 'tools' : 'overview'
+    return 'overview'
   })
 
   // ── signup / signin form state ──────────────────────────────────────────

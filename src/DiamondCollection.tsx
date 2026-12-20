@@ -47,35 +47,30 @@ const categoriesMeta = [
     categoryKey: 'Loose Fancy Diamonds',
     number: '01',
     name: 'Loose Fancy Diamonds',
-    description: 'Explore fancy shapes and distinctive diamond styles.',
     image: '/loose-fancy-diamonds.jpg',
   },
   {
     categoryKey: 'Round Melee Diamonds',
     number: '02',
     name: 'Round Melee Diamonds',
-    description: 'Round diamonds for jewelry manufacturing and design.',
     image: '/round-melee-diamonds.jpg',
   },
   {
     categoryKey: 'Certified Diamonds',
     number: '03',
     name: 'Certified Diamonds',
-    description: 'Explore certified stones and ask our team for details.',
     image: '/certified-diamonds.jpg',
   },
   {
     categoryKey: 'Solitaire Non-Certified Diamonds',
     number: '04',
     name: 'Solitaire Non-Certified Diamonds',
-    description: 'Ask us about available colors, sizes, and specifications.',
     image: '/solitaire-non-certified-diamonds.jpg',
   },
   {
     categoryKey: 'Matched Pairs',
     number: '05',
     name: 'Match Pairs',
-    description: 'Find matching diamond pairs for your next design.',
     image: '/matched-pairs-diamonds.jpg',
   },
 ]
@@ -745,7 +740,6 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
             </div>
             <div className="category-copy">
               <h3>{category.name}</h3>
-              <p>{category.description}</p>
               <span className="text-link">Explore stones →</span>
             </div>
           </button>

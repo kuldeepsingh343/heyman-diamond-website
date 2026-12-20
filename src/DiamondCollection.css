@@ -94,31 +94,20 @@
 /* Compact Text Content */
 .diamond-collection-section .category-copy {
   flex: 1;
-  padding: 12px 14px 14px;
+  padding: 16px 16px 16px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  gap: 14px;
 }
 
 .diamond-collection-section .category-copy h3 {
-  margin: 0 0 5px;
+  margin: 0;
   font-family: 'Playfair Display', Georgia, serif;
   font-size: 15.5px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
   color: #103422;
-}
-
-.diamond-collection-section .category-copy p {
-  margin: 0 0 10px;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .diamond-collection-section .category-copy .text-link {
@@ -152,14 +141,11 @@
     gap: 10px;
   }
   .diamond-collection-section .category-copy {
-    padding: 10px 10px 12px;
+    padding: 12px 12px 14px;
+    gap: 10px;
   }
   .diamond-collection-section .category-copy h3 {
     font-size: 14px;
-  }
-  .diamond-collection-section .category-copy p {
-    font-size: 11px;
-    margin-bottom: 8px;
   }
 }
 

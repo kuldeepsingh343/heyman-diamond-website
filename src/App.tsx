@@ -339,11 +339,21 @@ function App() {
           {currentUser ? (
             <>
               {isStaffOrAdmin(currentUser) && (
-                <a className="nav-button nav-admin" href="#admin" style={{ background: '#a58a50', color: '#ffffff', fontWeight: 600 }}>
+                <a
+                  className="nav-button nav-admin"
+                  href="#admin"
+                  style={{ background: '#a58a50', color: '#ffffff', fontWeight: 600 }}
+                  onClick={() => localStorage.removeItem('hmd_active_tab')}
+                >
                   🛡️ Admin Panel
                 </a>
               )}
-              <a className="nav-button nav-account" href="#account" title={currentUser.email}>
+              <a
+                className="nav-button nav-account"
+                href="#account"
+                title={currentUser.email}
+                onClick={() => localStorage.removeItem('hmd_active_tab')}
+              >
                 👤 {currentUser.full_name || currentUser.email.split('@')[0]}
               </a>
               <button
@@ -673,7 +683,13 @@ function App() {
           <a href="#policy-terms">Terms of Service</a>
           <a href="#policy-faq">FAQ</a>
           {isStaffOrAdmin(currentUser) && (
-            <a href="#admin" style={{ color: '#a58a50', fontWeight: 600 }}>Admin Portal</a>
+            <a
+              href="#admin"
+              style={{ color: '#a58a50', fontWeight: 600 }}
+              onClick={() => localStorage.removeItem('hmd_active_tab')}
+            >
+              Admin Portal
+            </a>
           )}
         </nav>
 

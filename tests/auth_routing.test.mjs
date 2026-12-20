@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { isOriginAllowed, getCorsHeaders, getAuthRedirectUrl } from '../server/index.mjs'
 import { resolveAuthRoute, normalizeHashFragment, parseAuthStatusFromHash } from '../src/routeUtils.ts'
 
@@ -189,4 +191,14 @@ test('Dynamic Auth Redirect URL Generation', async t => {
     }
     assert.equal(getAuthRedirectUrl(req), 'http://localhost:5173/#signin')
   })
+})
+
+test('Panel Default Landing Tab — always defaults to overview for all roles', () => {
+  const authPages = fs.readFileSync(path.resolve(process.cwd(), 'src/AuthPages.tsx'), 'utf8')
+  assert.doesNotMatch(authPages, /mode === 'admin'\s*\?\s*'tools'\s*:\s*'overview'/)
+  assert.match(authPages, /const \[activeTab, setActiveTab\] = useState<AccountTab>\([\s\S]*?return 'overview'\s*\}\)/)
+
+  const app = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8')
+  assert.match(app, /href="#admin"[\s\S]*?localStorage\.removeItem\('hmd_active_tab'\)/)
+  assert.match(app, /href="#account"[\s\S]*?localStorage\.removeItem\('hmd_active_tab'\)/)
 })
