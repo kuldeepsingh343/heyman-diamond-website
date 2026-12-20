@@ -569,6 +569,31 @@
   color: #615e57;
 }
 
+.stock-qty-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 4px;
+}
+
+.stock-qty-badge--in {
+  background: #eaf5eb;
+  color: #215b29;
+}
+
+.stock-qty-badge--out {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.stock-qty-text--in {
+  color: #215b29 !important;
+}
+
+.stock-qty-text--out {
+  color: #991b1b !important;
+}
+
 /* Pricing Block */
 .card-pricing-block {
   background: #fbfaf7;
@@ -735,6 +760,15 @@
   border-radius: 8px;
   cursor: pointer;
   text-align: center;
+}
+
+.card-add-btn:disabled,
+.modal-cart-btn:disabled {
+  background: #d8d5cc !important;
+  color: #6e6b62 !important;
+  border-color: #d8d5cc !important;
+  cursor: not-allowed;
+  opacity: 0.85;
 }
 
 .card-inquire-btn {

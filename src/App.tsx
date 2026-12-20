@@ -11,6 +11,7 @@ import type { UserProfile } from './AuthPages'
 import InstagramReels from './InstagramReels'
 import OffersHero from './OffersHero'
 import DiamondShapeMarquee from './DiamondShapeMarquee'
+import PartnerLogoMarquee from './PartnerLogoMarquee'
 import { resolveAuthRoute, normalizeHashFragment, isStaffOrAdmin } from './routeUtils'
 
 export interface AddedToCartEventDetail {
@@ -587,6 +588,8 @@ function App() {
       </section>
 
       <CustomerExperience />
+
+      <PartnerLogoMarquee />
 
       <ReviewsSection currentUser={currentUser} />
 

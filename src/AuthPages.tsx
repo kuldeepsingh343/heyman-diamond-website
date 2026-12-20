@@ -130,6 +130,7 @@ export interface DiamondItem {
   wholesalePrice?: number
   dealerPrice?: number
   measurements?: string
+  stockQuantity?: number
   status?: string
   imageUrl?: string | null
   videoUrl?: string | null
@@ -279,6 +280,7 @@ export interface AdminDiamond {
   dealerDiscountPercent?: number | null
   dealerEffectivePrice?: number
   deletedAt?: string | null
+  stockQuantity?: number
   priceLocked?: boolean
   statusLocked?: boolean
   updatedAt?: string | null
@@ -346,6 +348,8 @@ export type BulkActionType =
 
 export interface DiamondRowDraft {
   category?: string
+  stockQuantity?: number
+  stockQuantityInput?: string
   customerPrice?: number
   customerPriceInput?: string
   customerDiscountPrice?: number | null
@@ -2457,7 +2461,10 @@ export default function AuthPages({
     const newCart = cart.map(item => {
       if (item.sku !== sku) return item
       const currentQty = item.quantity || 1
-      const nextQty = Math.max(1, Math.min(100, currentQty + delta))
+      const maxStock = typeof item.stockQuantity === 'number' && item.stockQuantity > 0
+        ? Math.min(100, item.stockQuantity)
+        : 100
+      const nextQty = Math.max(1, Math.min(maxStock, currentQty + delta))
       return { ...item, quantity: nextQty }
     })
     updateCart(newCart)
@@ -2516,7 +2523,15 @@ export default function AuthPages({
         ? Number(match.discountPercent)
         : (listPrice > effectivePrice ? Math.round(((listPrice - effectivePrice) / listPrice) * 100) : null)
 
-      if (item.price !== effectivePrice || item.listPrice !== listPrice || item.discountPrice !== discountPrice || item.discountPercent !== discountPercent) {
+      const matchStockQty = typeof match.stockQuantity === 'number' ? match.stockQuantity : undefined
+
+      if (
+        item.price !== effectivePrice ||
+        item.listPrice !== listPrice ||
+        item.discountPrice !== discountPrice ||
+        item.discountPercent !== discountPercent ||
+        (matchStockQty !== undefined && item.stockQuantity !== matchStockQty)
+      ) {
         changed = true
         return {
           ...item,
@@ -2524,6 +2539,7 @@ export default function AuthPages({
           listPrice: listPrice > effectivePrice ? listPrice : effectivePrice,
           discountPrice: discountPrice,
           discountPercent: discountPercent,
+          ...(matchStockQty !== undefined ? { stockQuantity: matchStockQty } : {}),
         }
       }
       return item
@@ -2553,10 +2569,7 @@ export default function AuthPages({
 
   const loadAdminQuotes = useCallback(() => {
     setLoadingAdminQuotes(true)
-    const token = localStorage.getItem('hmd_access_token')
-    fetch('/api/admin/quotes', {
-      headers: { Authorization: `Bearer ${token || ''}` },
-    })
+    authFetch('/api/admin/quotes')
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data.items)) {
@@ -2574,12 +2587,10 @@ export default function AuthPages({
     setAdminQuoteActionBusy(quoteId)
     setAdminQuoteMsg(null)
     try {
-      const token = localStorage.getItem('hmd_access_token')
-      const res = await fetch(`/api/admin/quotes/${encodeURIComponent(quoteId)}`, {
+      const res = await authFetch(`/api/admin/quotes/${encodeURIComponent(quoteId)}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token || ''}`,
         },
         body: JSON.stringify({
           status: newStatus,
@@ -2613,10 +2624,7 @@ export default function AuthPages({
 
   const loadAdminInquiries = useCallback(() => {
     setLoadingAdminInquiries(true)
-    const token = localStorage.getItem('hmd_access_token')
-    fetch('/api/admin/inquiries', {
-      headers: { Authorization: `Bearer ${token || ''}` },
-    })
+    authFetch('/api/admin/inquiries')
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data.items)) {
@@ -2635,15 +2643,13 @@ export default function AuthPages({
       setAdminInquiryMsg({ text: 'Please enter a reply message.', kind: 'error' })
       return
     }
-    const token = localStorage.getItem('hmd_access_token')
     setAdminReplySubmitting(true)
     setAdminInquiryMsg(null)
     try {
-      const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(inquiryId)}/reply`, {
+      const res = await authFetch(`/api/admin/inquiries/${encodeURIComponent(inquiryId)}/reply`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token || ''}`,
         },
         body: JSON.stringify({ reply: adminReplyText.trim(), status: 'replied' }),
       })
@@ -2665,13 +2671,11 @@ export default function AuthPages({
   }
 
   async function handleUpdateInquiryStatus(inquiryId: string, newStatus: string) {
-    const token = localStorage.getItem('hmd_access_token')
     try {
-      const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(inquiryId)}/status`, {
+      const res = await authFetch(`/api/admin/inquiries/${encodeURIComponent(inquiryId)}/status`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token || ''}`,
         },
         body: JSON.stringify({ status: newStatus }),
       })
@@ -2684,10 +2688,7 @@ export default function AuthPages({
   }
 
   const loadAdminEmailConfig = useCallback(() => {
-    const token = localStorage.getItem('hmd_access_token')
-    fetch('/api/admin/email/status', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
+    authFetch('/api/admin/email/status')
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (!data || typeof data.configured !== 'boolean') return
@@ -2711,15 +2712,15 @@ export default function AuthPages({
     e.preventDefault()
     setSavingEmailConfig(true)
     setEmailConfigMsg(null)
-    const token = localStorage.getItem('hmd_access_token')
+    const portNum = Number(emailSmtpPortInput) || 587
     const payload: Record<string, unknown> = {
       provider: emailProviderInput,
       notificationEmail: emailNotifTarget.trim() || 'sales@heymandiamond.com',
       fromEmail: emailFromInput.trim() || 'sales@heymandiamond.com',
       smtpHost: emailSmtpHostInput.trim(),
-      smtpPort: Number(emailSmtpPortInput) || 587,
+      smtpPort: portNum,
       smtpUser: emailSmtpUserInput.trim(),
-      smtpSecure: emailSmtpSecureInput,
+      smtpSecure: portNum === 465 ? true : emailSmtpSecureInput,
     }
     if (emailBrevoKeyInput.trim()) payload.brevoApiKey = emailBrevoKeyInput.trim()
     if (emailResendKeyInput.trim()) payload.resendApiKey = emailResendKeyInput.trim()
@@ -2727,17 +2728,19 @@ export default function AuthPages({
     if (emailSmtpPassInput.trim()) payload.smtpPass = emailSmtpPassInput.trim()
 
     try {
-      const res = await fetch('/api/admin/email/config', {
+      const res = await authFetch('/api/admin/email/config', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token || ''}`,
         },
         body: JSON.stringify(payload),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setEmailConfigMsg({ text: data.error || 'Failed to save email settings.', kind: 'error' })
+        const msg = res.status === 401
+          ? 'Your login session expired. Please click "Sign Out" (top right), sign back in, and click Save Email Settings again.'
+          : (data.error || 'Failed to save email settings.')
+        setEmailConfigMsg({ text: msg, kind: 'error' })
         return
       }
       setEmailBrevoKeyInput('')
@@ -2759,19 +2762,20 @@ export default function AuthPages({
   async function handleSendTestEmail() {
     setTestingEmailConfig(true)
     setEmailConfigMsg(null)
-    const token = localStorage.getItem('hmd_access_token')
     try {
-      const res = await fetch('/api/admin/email/test', {
+      const res = await authFetch('/api/admin/email/test', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token || ''}`,
         },
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data.sent) {
+        const msg = res.status === 401
+          ? 'Your login session expired. Please click "Sign Out" (top right), sign back in, and try again.'
+          : (data.error || 'Failed to send test email. Please check your credentials and click Save Settings first.')
         setEmailConfigMsg({
-          text: data.error || 'Failed to send test email. Please check your credentials and click Save Settings first.',
+          text: msg,
           kind: 'error',
         })
         return
@@ -3811,7 +3815,12 @@ export default function AuthPages({
                       inputMode="numeric"
                       placeholder="587, 465, or 2525"
                       value={emailSmtpPortInput}
-                      onChange={e => setEmailSmtpPortInput(e.target.value)}
+                      onChange={e => {
+                        const val = e.target.value
+                        setEmailSmtpPortInput(val)
+                        if (val.trim() === '465') setEmailSmtpSecureInput(true)
+                        else if (val.trim() === '587' || val.trim() === '2525') setEmailSmtpSecureInput(false)
+                      }}
                     />
                   </div>
                   <div className="admin-email-field">
@@ -4273,7 +4282,14 @@ export default function AuthPages({
                               <div style={{ fontSize: '11px', color: '#77746b' }}>
                                 Color {item.color} · Clarity {item.clarity} · Cut {item.cut}
                               </div>
-                              <div style={{ fontSize: '10px', color: '#999' }}>SKU: {item.sku}</div>
+                              <div style={{ fontSize: '10px', color: '#999' }}>
+                                SKU: {item.sku}
+                                {typeof item.stockQuantity === 'number' && (
+                                  <span style={{ marginLeft: '8px', color: item.stockQuantity > 0 ? '#2e6930' : '#b33939', fontWeight: 600 }}>
+                                    · {item.stockQuantity > 0 ? `${item.stockQuantity} in stock` : 'Out of Stock'}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td>
                               <span className="lab-tag">{item.lab}</span>
@@ -4367,7 +4383,13 @@ export default function AuthPages({
                                   type="button"
                                   className="cart-qty-btn cart-qty-btn--plus"
                                   onClick={() => updateItemQuantity(item.sku, 1)}
-                                  disabled={item.quantity >= 100}
+                                  disabled={
+                                    item.quantity >= (
+                                      typeof item.stockQuantity === 'number' && item.stockQuantity > 0
+                                        ? Math.min(100, item.stockQuantity)
+                                        : 100
+                                    )
+                                  }
                                   aria-label="Increase quantity"
                                 >
                                   +
@@ -6131,6 +6153,8 @@ export default function AuthPages({
                             const hasInvalidId = !dId
                             const draft = dId ? diamondDrafts[dId] : undefined
                             const rowCategory = draft?.category !== undefined ? draft.category : d.category
+                            const rowStockQuantity = draft?.stockQuantity !== undefined ? draft.stockQuantity : (d.stockQuantity ?? 1)
+                            const rowStockQuantityInput = draft?.stockQuantityInput !== undefined ? draft.stockQuantityInput : String(d.stockQuantity ?? 1)
                             const rowCustomerPrice = draft?.customerPrice !== undefined ? draft.customerPrice : (d.customerPrice ?? 0)
                             const rowCustomerPriceInput = draft?.customerPriceInput !== undefined ? draft.customerPriceInput : String(d.customerPrice ?? 0)
                             const rowCustomerDiscPrice = draft?.customerDiscountPrice !== undefined ? draft.customerDiscountPrice : (d.customerDiscountPrice ?? null)
@@ -6156,6 +6180,8 @@ export default function AuthPages({
                                 ...prev,
                                 [dId]: {
                                   category: rowCategory,
+                                  stockQuantity: rowStockQuantity,
+                                  stockQuantityInput: rowStockQuantityInput,
                                   customerPrice: rowCustomerPrice,
                                   customerPriceInput: rowCustomerPriceInput,
                                   customerDiscountPrice: rowCustomerDiscPrice,
@@ -6219,6 +6245,7 @@ export default function AuthPages({
                               }
                               handleUpdateDiamond(dId, {
                                 category: rowCategory,
+                                stockQuantity: Math.max(0, Math.floor(Number(rowStockQuantity) || 0)),
                                 customerPrice: rowCustomerPrice,
                                 customerDiscountPrice: rowCustomerDiscPrice,
                                 customerDiscountPercent: rowCustomerDiscPercent,
@@ -6306,6 +6333,33 @@ export default function AuthPages({
                                   <small style={{ color: '#6d6a60' }}>
                                     {d.color} · {d.clarity} {d.cut ? `· ${d.cut}` : ''}
                                   </small>
+                                  <div className="diamond-stock-edit-row">
+                                    <label htmlFor={`stock-qty-${dId || d.sku}`} className="diamond-stock-label">
+                                      Stock Qty:
+                                    </label>
+                                    <input
+                                      id={`stock-qty-${dId || d.sku}`}
+                                      type="number"
+                                      min={0}
+                                      max={1000000}
+                                      step={1}
+                                      className="diamond-stock-input"
+                                      aria-label={`Stock quantity for ${d.sku}`}
+                                      disabled={isFieldDisabled}
+                                      value={rowStockQuantityInput}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Escape') revertRowDraft()
+                                      }}
+                                      onChange={(e) => {
+                                        const raw = e.target.value
+                                        const parsed = raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0))
+                                        updateRowDraft({
+                                          stockQuantityInput: raw,
+                                          stockQuantity: parsed,
+                                        })
+                                      }}
+                                    />
+                                  </div>
                                 </td>
 
                                 <td>

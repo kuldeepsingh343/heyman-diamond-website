@@ -13,6 +13,8 @@ import {
   cleanFlomizBaseUrl,
   handleUploadInventory,
   handleGetCatalog,
+  handleUpdateAdminDiamond,
+  getInventoryItemBySku,
   resetMemoryInventory,
 } from '../server/services/inventory.mjs'
 import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
@@ -439,6 +441,68 @@ test('Inventory Service — Customer Rate & Wholesale Rate Variations', () => {
   assert.equal(item.customerPrice, 1500)
   assert.equal(item.wholesalePrice, 1100)
   assert.equal(item.dealerPrice, 1100)
+})
+
+test('Inventory Service — Stock Quantity Parsing, Template, Catalog & Admin Updates', async (t) => {
+  t.after(() => resetMemoryInventory())
+
+  // 1. Template contains Stock Quantity
+  const template = generateInventoryTemplate()
+  assert.equal(template.includes('Stock Quantity'), true)
+
+  // 2. CSV parsing supports Stock Quantity / Qty and defaults omitted values to 1
+  const csvWithQty = [
+    'SKU,Category,Shape,Carat,Color,Clarity,Price,Wholesale Price,Stock Quantity',
+    'QTY-IN-1,Certified Diamonds,Round,1.20,E,VVS2,1800,1300,7',
+    'QTY-OUT-0,Loose Fancy Diamonds,Oval,1.50,F,VS1,2100,1500,0',
+    'QTY-DEFAULT,Round Melee Diamonds,Round,0.10,G,VS2,90,60,',
+  ].join('\n')
+
+  const parsed = parseDiamondSpreadsheet(csvWithQty, 'all')
+  assert.equal(parsed.items.length, 3)
+  assert.equal(parsed.items.find(i => i.sku === 'QTY-IN-1').stockQuantity, 7)
+  assert.equal(parsed.items.find(i => i.sku === 'QTY-OUT-0').stockQuantity, 0)
+  assert.equal(parsed.items.find(i => i.sku === 'QTY-DEFAULT').stockQuantity, 1)
+
+  // 3. Upload into memory catalog and verify /api/inventory returns stockQuantity
+  async function* genUpload() {
+    yield Buffer.from(JSON.stringify({ fileContent: csvWithQty, mode: 'overwrite', defaultCategory: 'all' }))
+  }
+  const reqUp = genUpload()
+  reqUp.headers = { 'content-type': 'application/json' }
+  const admin = { user: { id: 'admin-qty-test' }, role: 'super_admin', permissions: { can_manage_inventory: true } }
+  let upStatus = null
+  await handleUploadInventory(reqUp, { writeHead(c) { upStatus = c }, end() {} }, admin)
+  assert.equal(upStatus, 200)
+
+  const catUrl = new URL('http://localhost:3000/api/inventory')
+  let catStatus = null
+  let catBody = ''
+  await handleGetCatalog({}, { writeHead(c) { catStatus = c }, end(b) { catBody = b || '' } }, catUrl, null)
+  assert.equal(catStatus, 200)
+  const catData = JSON.parse(catBody)
+  assert.equal(catData.items.find(i => i.sku === 'QTY-IN-1').stockQuantity, 7)
+  assert.equal(catData.items.find(i => i.sku === 'QTY-OUT-0').stockQuantity, 0)
+
+  // 4. Admin update rejects invalid stock quantity (-1) and persists valid integer (15)
+  async function* genBad() {
+    yield Buffer.from(JSON.stringify({ stockQuantity: -1 }))
+  }
+  const reqBad = genBad()
+  reqBad.headers = { 'content-type': 'application/json' }
+  let badStatus = null
+  await handleUpdateAdminDiamond(reqBad, { writeHead(c) { badStatus = c }, end() {} }, admin, 'QTY-IN-1')
+  assert.equal(badStatus, 400)
+
+  async function* genGood() {
+    yield Buffer.from(JSON.stringify({ stockQuantity: 15 }))
+  }
+  const reqGood = genGood()
+  reqGood.headers = { 'content-type': 'application/json' }
+  let goodStatus = null
+  await handleUpdateAdminDiamond(reqGood, { writeHead(c) { goodStatus = c }, end() {} }, admin, 'QTY-IN-1')
+  assert.equal(goodStatus, 200)
+  assert.equal(getInventoryItemBySku('QTY-IN-1').stockQuantity, 15)
 })
 
 

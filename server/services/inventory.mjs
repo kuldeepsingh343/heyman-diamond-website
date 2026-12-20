@@ -158,6 +158,15 @@ export function resetMemoryInventory(items = []) {
   saveLocalInventory(memoryInventory)
 }
 
+export function normalizeStockQuantity(raw, fallback = 1) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    return fallback
+  }
+  const num = Number(String(raw).replace(/[^0-9.-]/g, ''))
+  if (!Number.isFinite(num) || isNaN(num)) return fallback
+  return Math.max(0, Math.min(1000000, Math.floor(num)))
+}
+
 /**
  * Robust CSV/TSV parser supporting quotes, commas within quotes, and newlines.
  */
@@ -399,6 +408,21 @@ export function parseDiamondSpreadsheet(fileContent, defaultCategory = 'all') {
     measurements: ['measurements', 'dimensions', 'measurement', 'size_mm'],
     imageUrl: ['imageurl', 'image', 'picture', 'photo', 'photourl'],
     videoUrl: ['videourl', 'video', '360video', 'movie'],
+    stockQuantity: [
+      'stockquantity',
+      'stockqty',
+      'qty',
+      'quantity',
+      'stockcount',
+      'availableqty',
+      'availablequantity',
+      'availableforsale',
+      'pieces',
+      'pcs',
+      'count',
+      'units',
+      'instock',
+    ],
   }
 
   const headerIndices = {}
@@ -536,6 +560,7 @@ export function parseDiamondSpreadsheet(fileContent, defaultCategory = 'all') {
         }
         return rawVid || null
       })(),
+      stockQuantity: normalizeStockQuantity(getVal('stockQuantity'), 1),
       status: 'published',
       source: 'excel_upload',
       updatedAt: new Date().toISOString(),
@@ -571,6 +596,7 @@ export function generateInventoryTemplate() {
     'Measurements',
     'Image URL',
     'Video URL',
+    'Stock Quantity',
   ]
   const sample1 = [
     'HMD-001',
@@ -594,6 +620,7 @@ export function generateInventoryTemplate() {
     '7.35 x 7.39 x 4.52 mm',
     'https://example.com/images/hmd-001.jpg',
     'https://example.com/videos/hmd-001.mp4',
+    '1',
   ]
   const sample2 = [
     'HMD-002',
@@ -617,6 +644,7 @@ export function generateInventoryTemplate() {
     '10.12 x 7.15 x 4.48 mm',
     '',
     '',
+    '1',
   ]
   const sample3 = [
     'HMD-003',
@@ -640,6 +668,7 @@ export function generateInventoryTemplate() {
     '2.4 mm',
     '',
     '',
+    '25',
   ]
   const sample4 = [
     'HMD-004',
@@ -663,6 +692,7 @@ export function generateInventoryTemplate() {
     '7.80 x 5.20 x 3.25 mm',
     '',
     '',
+    '2',
   ]
   const sample5 = [
     'HMD-005',
@@ -682,6 +712,7 @@ export function generateInventoryTemplate() {
     '8.10 x 7.95 x 5.10 mm',
     '',
     '',
+    '1',
   ]
   return [
     headers.join(','),
@@ -773,6 +804,7 @@ export function normalizeFlomizProduct(raw) {
     availableForSale: raw.AvailableForSale !== undefined && raw.AvailableForSale !== null
       ? Number(raw.AvailableForSale)
       : (raw.Stock !== undefined && raw.Stock !== null ? Number(raw.Stock) : 1),
+    stockQuantity: normalizeStockQuantity(raw.AvailableForSale ?? raw.Stock, 1),
     source: 'flomiz_api',
     branch: raw.Branch || '',
     categoryName: raw.CategoryName || '',
@@ -1054,6 +1086,7 @@ export async function handleGetCatalog(req, res, url, user = null) {
               measurements: r.measurements,
               imageUrl: r.image_url,
               videoUrl: r.video_url,
+              stockQuantity: normalizeStockQuantity(r.stock_quantity ?? r.stockQuantity ?? r.availableForSale, 1),
               status: r.status,
               source: r.source,
               updatedAt: r.updated_at,
@@ -1090,6 +1123,7 @@ export async function handleGetCatalog(req, res, url, user = null) {
             dealerDiscountPrice: dealerDiscPrice,
             dealerDiscountPercent: dealerDiscPct,
             dealerEffectivePrice,
+            stockQuantity: normalizeStockQuantity(item.stockQuantity ?? item.stock_quantity ?? item.availableForSale, 1),
           }
         })
       if (categoryParam && categoryParam !== 'all') {
@@ -1365,32 +1399,39 @@ export async function handleUploadInventory(req, res, admin) {
           }
         }
 
-        const dbRows = itemsToPersist.map(item => ({
-          sku: item.sku,
-          category: item.category || (defaultCat !== 'all' ? defaultCat : 'Loose Fancy Diamonds'),
-          shape: item.shape,
-          carat: item.carat,
-          color: item.color,
-          clarity: item.clarity,
-          cut: item.cut,
-          polish: item.polish,
-          symmetry: item.symmetry,
-          fluorescence: item.fluorescence,
-          lab: item.lab,
-          certificate_number: item.certificateNumber || 'N/A',
-          customer_price: item.price || 0,
-          customer_discount_price: item.customerDiscountPrice || null,
-          customer_discount_percent: item.customerDiscountPercent || null,
-          dealer_price: item.wholesalePrice || 0,
-          dealer_discount_price: item.dealerDiscountPrice || null,
-          dealer_discount_percent: item.dealerDiscountPercent || null,
-          measurements: item.measurements || 'N/A',
-          image_url: item.imageUrl || null,
-          video_url: item.videoUrl || null,
-          status: 'published',
-          source: 'excel_upload',
-          updated_at: new Date().toISOString(),
-        }))
+        const hasStockCol = await checkDbHasStockColumn()
+        const dbRows = itemsToPersist.map(item => {
+          const row = {
+            sku: item.sku,
+            category: item.category || (defaultCat !== 'all' ? defaultCat : 'Loose Fancy Diamonds'),
+            shape: item.shape,
+            carat: item.carat,
+            color: item.color,
+            clarity: item.clarity,
+            cut: item.cut,
+            polish: item.polish,
+            symmetry: item.symmetry,
+            fluorescence: item.fluorescence,
+            lab: item.lab,
+            certificate_number: item.certificateNumber || 'N/A',
+            customer_price: item.price || 0,
+            customer_discount_price: item.customerDiscountPrice || null,
+            customer_discount_percent: item.customerDiscountPercent || null,
+            dealer_price: item.wholesalePrice || 0,
+            dealer_discount_price: item.dealerDiscountPrice || null,
+            dealer_discount_percent: item.dealerDiscountPercent || null,
+            measurements: item.measurements || 'N/A',
+            image_url: item.imageUrl || null,
+            video_url: item.videoUrl || null,
+            status: 'published',
+            source: 'excel_upload',
+            updated_at: new Date().toISOString(),
+          }
+          if (hasStockCol) {
+            row.stock_quantity = normalizeStockQuantity(item.stockQuantity, 1)
+          }
+          return row
+        })
 
         // Chunk into batches of 200 to ensure seamless persistence for 1000+ items without database timeouts
         const BATCH_SIZE = 200
@@ -1505,6 +1546,32 @@ export async function checkDbHasLockColumns() {
   }
 }
 
+let hasDbStockColumnCache = null
+let hasDbStockColumnCheckedAt = 0
+
+export async function checkDbHasStockColumn() {
+  const now = Date.now()
+  if (hasDbStockColumnCache === true) return true
+  if (hasDbStockColumnCache === false && now - hasDbStockColumnCheckedAt < 30000) {
+    return false
+  }
+  if (!supabaseReady()) {
+    hasDbStockColumnCache = false
+    hasDbStockColumnCheckedAt = now
+    return false
+  }
+  try {
+    const test = await db('diamonds_inventory?select=stock_quantity&limit=1')
+    hasDbStockColumnCache = Array.isArray(test)
+    hasDbStockColumnCheckedAt = now
+    return hasDbStockColumnCache
+  } catch {
+    hasDbStockColumnCache = false
+    hasDbStockColumnCheckedAt = now
+    return false
+  }
+}
+
 function buildAdminFilterQuery({ status, category, search }) {
   let query = 'diamonds_inventory?select=*&order=created_at.desc'
   if (status === 'deleted') {
@@ -1574,6 +1641,7 @@ function formatAdminDiamondRow(r) {
     measurements: r.measurements,
     imageUrl: r.image_url ?? r.imageUrl ?? null,
     videoUrl: r.video_url ?? r.videoUrl ?? null,
+    stockQuantity: normalizeStockQuantity(r.stock_quantity ?? r.stockQuantity ?? r.availableForSale, 1),
     status: r.status || 'published',
     source: r.source || 'excel_upload',
     priceLocked: Boolean(r.price_locked ?? r.priceLocked),
@@ -1761,6 +1829,14 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
       updates.price_locked = true
     }
     if (input.category !== undefined) updates.category = String(input.category).trim()
+    const rawStockInput = input.stockQuantity !== undefined ? input.stockQuantity : input.stock_quantity
+    if (rawStockInput !== undefined && rawStockInput !== null && String(rawStockInput).trim() !== '') {
+      const parsedStock = Number(rawStockInput)
+      if (!Number.isInteger(parsedStock) || parsedStock < 0 || parsedStock > 1000000) {
+        return json(res, 400, { error: 'Stock quantity must be a whole number between 0 and 1,000,000.' })
+      }
+      updates.stock_quantity = parsedStock
+    }
     if (input.status !== undefined) {
       updates.status = input.status
       if (input.status !== existing.status) {
@@ -1771,10 +1847,14 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
 
   if (supabaseReady()) {
     const hasLocks = await checkDbHasLockColumns()
+    const hasStockCol = await checkDbHasStockColumn()
     const dbPatch = { ...updates }
     if (!hasLocks) {
       delete dbPatch.price_locked
       delete dbPatch.status_locked
+    }
+    if (!hasStockCol) {
+      delete dbPatch.stock_quantity
     }
     try {
       await db(`diamonds_inventory?id=eq.${safeId}`, {
@@ -1828,6 +1908,10 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
     if (updates.dealer_discount_percent !== undefined) {
       memItem.dealerDiscountPercent = updates.dealer_discount_percent
     }
+    if (updates.stock_quantity !== undefined) {
+      memItem.stockQuantity = updates.stock_quantity
+      memItem.stock_quantity = updates.stock_quantity
+    }
     memItem.updatedAt = nowIso
     memItem.updated_at = nowIso
     saveLocalInventory(memoryInventory)
@@ -1861,6 +1945,7 @@ export async function handleUpdateAdminDiamond(req, res, admin, diamondId) {
               dealer_price: updates.dealer_price,
               dealer_discount_price: updates.dealer_discount_price,
               dealer_discount_percent: updates.dealer_discount_percent,
+              stock_quantity: updates.stock_quantity,
             },
           },
         }),
@@ -3209,6 +3294,7 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
   const clearedCustomerDiscountSkus = []
   const clearedDealerDiscountSkus = []
 
+  const hasStockCol = await checkDbHasStockColumn()
   const dbRows = syncableFlomizItems.map(item => {
     const existing = existingBySku.get(item.sku)
     const isPriceLocked = Boolean(existing?.price_locked ?? existing?.priceLocked)
@@ -3347,6 +3433,9 @@ export async function handleSyncFlomizToStaging(req, res, admin, preFetchedFlomi
     if (hasLocks) {
       row.price_locked = isPriceLocked
       row.status_locked = isStatusLocked
+    }
+    if (hasStockCol) {
+      row.stock_quantity = normalizeStockQuantity(item.stockQuantity ?? item.availableForSale, 1)
     }
 
     return row

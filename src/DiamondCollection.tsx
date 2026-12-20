@@ -31,6 +31,7 @@ export interface PublicDiamondItem {
   dealerDiscountPrice?: number | null
   dealerDiscountPercent?: number | null
   measurements?: string
+  stockQuantity?: number
   imageUrl?: string | null
   videoUrl?: string | null
   status?: string
@@ -555,15 +556,28 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
         ? (diamond.dealerDiscountPercent != null ? Number(diamond.dealerDiscountPercent) : (diamond.discountPercent != null ? Number(diamond.discountPercent) : (listPrice > effectivePrice ? Math.round(((listPrice - effectivePrice) / listPrice) * 100) : null)))
         : (diamond.customerDiscountPercent != null ? Number(diamond.customerDiscountPercent) : (diamond.discountPercent != null ? Number(diamond.discountPercent) : (listPrice > effectivePrice ? Math.round(((listPrice - effectivePrice) / listPrice) * 100) : null)))
 
+      const stockQty = typeof diamond.stockQuantity === 'number' ? diamond.stockQuantity : 1
+      if (stockQty <= 0) {
+        setToastMessage(`This diamond (${diamond.sku}) is currently out of stock.`)
+        setTimeout(() => setToastMessage(null), 3500)
+        return
+      }
+
       const currentCart = JSON.parse(localStorage.getItem('hmd_cart') || '[]')
       const existing = currentCart.find((c: { sku: string }) => c.sku === diamond.sku)
+      if (existing && (existing.quantity || 1) >= stockQty) {
+        setToastMessage(`Only ${stockQty} in stock for ${diamond.sku} — maximum available quantity is already in your cart.`)
+        setTimeout(() => setToastMessage(null), 3500)
+        return
+      }
       let nextCart
       if (existing) {
-        nextCart = currentCart.map((c: { sku: string; quantity: number; price?: number; listPrice?: number; discountPrice?: number | null; discountPercent?: number | null }) =>
+        nextCart = currentCart.map((c: { sku: string; quantity: number; stockQuantity?: number; price?: number; listPrice?: number; discountPrice?: number | null; discountPercent?: number | null }) =>
           c.sku === diamond.sku
             ? {
                 ...c,
-                quantity: (c.quantity || 1) + 1,
+                quantity: Math.min(stockQty, (c.quantity || 1) + 1),
+                stockQuantity: stockQty,
                 price: effectivePrice,
                 listPrice: listPrice > effectivePrice ? listPrice : (c.listPrice || listPrice),
                 discountPrice: discountPrice,
@@ -576,6 +590,7 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
           ...currentCart,
           {
             ...diamond,
+            stockQuantity: stockQty,
             price: effectivePrice,
             listPrice: listPrice > effectivePrice ? listPrice : effectivePrice,
             discountPrice: discountPrice,
@@ -1002,6 +1017,17 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
                       <span>SKU:</span>
                       <span className="sku-mono">{item.sku}</span>
                     </div>
+                    <div className="tech-detail-row">
+                      <span>Stock Quantity:</span>
+                      {(() => {
+                        const qty = typeof item.stockQuantity === 'number' ? item.stockQuantity : 1
+                        return (
+                          <span className={`stock-qty-badge ${qty > 0 ? 'stock-qty-badge--in' : 'stock-qty-badge--out'}`}>
+                            {qty > 0 ? `${qty} in stock` : 'Out of Stock'}
+                          </span>
+                        )
+                      })()}
+                    </div>
                   </div>
 
                   {/* Dual-Tier Pricing Display */}
@@ -1072,13 +1098,20 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
 
                   {/* Actions */}
                   <div className="card-actions-row">
-                    <button
-                      type="button"
-                      className={`button-primary card-add-btn ${addedSku === item.sku ? 'card-add-btn--added' : ''}`}
-                      onClick={() => addToCart(item)}
-                    >
-                      {addedSku === item.sku ? '✓ Added to Cart!' : '+ Add to Cart'}
-                    </button>
+                    {(() => {
+                      const qty = typeof item.stockQuantity === 'number' ? item.stockQuantity : 1
+                      const isOut = qty <= 0
+                      return (
+                        <button
+                          type="button"
+                          disabled={isOut}
+                          className={`button-primary card-add-btn ${addedSku === item.sku ? 'card-add-btn--added' : ''}`}
+                          onClick={() => addToCart(item)}
+                        >
+                          {isOut ? 'Out of Stock' : (addedSku === item.sku ? '✓ Added to Cart!' : '+ Add to Cart')}
+                        </button>
+                      )
+                    })()}
                     <button
                       type="button"
                       className="card-inquire-btn"
@@ -1318,6 +1351,17 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
                     <span>Certificate Report #:</span>
                     <strong>{activeMediaDiamond.certificateNumber || 'On file'}</strong>
                   </div>
+                  <div className="spec-row">
+                    <span>Stock Quantity:</span>
+                    {(() => {
+                      const qty = typeof activeMediaDiamond.stockQuantity === 'number' ? activeMediaDiamond.stockQuantity : 1
+                      return (
+                        <strong className={qty > 0 ? 'stock-qty-text--in' : 'stock-qty-text--out'}>
+                          {qty > 0 ? `${qty} available` : 'Out of Stock'}
+                        </strong>
+                      )
+                    })()}
+                  </div>
                 </div>
 
                 <div className="media-modal-pricing">
@@ -1362,15 +1406,22 @@ export default function DiamondCollection({ currentUser, onCartChange }: Diamond
                 </div>
 
                 <div className="media-modal-actions">
-                  <button
-                    type="button"
-                    className="button-primary modal-cart-btn"
-                    onClick={() => {
-                      addToCart(activeMediaDiamond)
-                    }}
-                  >
-                    + Add to Cart &amp; Request Quote
-                  </button>
+                  {(() => {
+                    const qty = typeof activeMediaDiamond.stockQuantity === 'number' ? activeMediaDiamond.stockQuantity : 1
+                    const isOut = qty <= 0
+                    return (
+                      <button
+                        type="button"
+                        disabled={isOut}
+                        className="button-primary modal-cart-btn"
+                        onClick={() => {
+                          addToCart(activeMediaDiamond)
+                        }}
+                      >
+                        {isOut ? 'Out of Stock' : '+ Add to Cart & Request Quote'}
+                      </button>
+                    )
+                  })()}
                   <button
                     type="button"
                     className="modal-inquire-btn"

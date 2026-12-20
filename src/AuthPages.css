@@ -2379,6 +2379,45 @@
   box-shadow: 0 0 0 2px rgba(15, 46, 34, 0.2);
 }
 
+.diamond-stock-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.diamond-stock-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #55524a;
+  white-space: nowrap;
+}
+
+.diamond-stock-input {
+  width: 68px;
+  height: 28px;
+  padding: 0 8px;
+  background: #ffffff;
+  border: 1px solid #d4cbb8;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f1e19;
+  box-sizing: border-box;
+}
+
+.diamond-stock-input:focus {
+  outline: none;
+  border-color: #0f2e22;
+  box-shadow: 0 0 0 2px rgba(15, 46, 34, 0.2);
+}
+
+.diamond-stock-input:disabled {
+  background: #f5f4ef;
+  color: #888;
+  cursor: not-allowed;
+}
+
 /* Pricing Cell Container: Single horizontal line for pricing inputs + preview row */
 .diamond-pricing-cell {
   display: flex;

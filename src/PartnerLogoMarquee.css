@@ -1,0 +1,238 @@
+/* ── Industry Certifications & Partner Logos Infinite Marquee ── */
+
+.partner-marquee-section {
+  position: relative;
+  width: 100%;
+  background: #fcfbf8;
+  border-top: 1px solid #e5ded0;
+  border-bottom: 1px solid #e5ded0;
+  padding: clamp(28px, 3.6vw, 44px) 0 clamp(30px, 3.8vw, 46px);
+  overflow: hidden;
+  user-select: none;
+}
+
+.partner-marquee-header {
+  max-width: 1220px;
+  margin: 0 auto clamp(20px, 2.5vw, 28px);
+  padding: 0 clamp(20px, 4vw, 48px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.partner-marquee-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font-family: 'Plus Jakarta Sans', 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #8b7445;
+  text-align: center;
+}
+
+.partner-marquee-line {
+  width: 28px;
+  height: 1px;
+  background: #c2ab77;
+  flex-shrink: 0;
+}
+
+.partner-marquee-toggle {
+  position: absolute;
+  right: clamp(20px, 4vw, 48px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid #d9d0be;
+  background: #ffffff;
+  color: #4f4a3f;
+  font-family: 'Plus Jakarta Sans', 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.partner-marquee-toggle:hover {
+  background: #f5f0e6;
+  border-color: #a58a50;
+  color: #1a1a12;
+}
+
+.partner-marquee-toggle:focus-visible {
+  outline: 2px solid #0e271a;
+  outline-offset: 2px;
+}
+
+.partner-marquee-viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 6%,
+    #000 94%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 6%,
+    #000 94%,
+    transparent 100%
+  );
+}
+
+.partner-marquee-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .partner-marquee-track {
+    animation: partner-marquee-scroll 34s linear infinite;
+  }
+
+  .partner-marquee-viewport:hover .partner-marquee-track,
+  .partner-marquee-viewport:focus-within .partner-marquee-track,
+  .partner-marquee-track--paused {
+    animation-play-state: paused;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .partner-marquee-toggle,
+  .partner-marquee-repeat,
+  .partner-marquee-group--dup {
+    display: none;
+  }
+
+  .partner-marquee-viewport {
+    -webkit-mask-image: none;
+    mask-image: none;
+    padding: 0 clamp(20px, 4vw, 48px);
+  }
+
+  .partner-marquee-track {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .partner-marquee-group {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .partner-marquee-list {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-inline-end: 0;
+  }
+}
+
+@keyframes partner-marquee-scroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.partner-marquee-group {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.partner-marquee-list {
+  display: flex;
+  align-items: center;
+  gap: clamp(44px, 5vw, 72px);
+  padding-inline-start: 0;
+  padding-inline-end: clamp(44px, 5vw, 72px);
+  margin: 0;
+  list-style: none;
+  flex-shrink: 0;
+}
+
+.partner-marquee-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.partner-marquee-logo {
+  height: 52px;
+  width: auto;
+  max-width: 195px;
+  object-fit: contain;
+  display: block;
+  transition: transform 200ms ease, opacity 200ms ease;
+}
+
+.partner-marquee-logo--polygon {
+  height: 38px;
+}
+
+.partner-marquee-logo--vdb {
+  height: 50px;
+}
+
+.partner-marquee-logo--igi,
+.partner-marquee-logo--gia {
+  height: 54px;
+}
+
+.partner-marquee-item:hover .partner-marquee-logo {
+  transform: scale(1.04);
+}
+
+@media (max-width: 760px) {
+  .partner-marquee-header {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .partner-marquee-toggle {
+    position: static;
+  }
+
+  .partner-marquee-line {
+    width: 18px;
+  }
+
+  .partner-marquee-list {
+    gap: 36px;
+    padding-inline-end: 36px;
+  }
+
+  .partner-marquee-logo {
+    height: 38px;
+    max-width: 145px;
+  }
+
+  .partner-marquee-logo--polygon {
+    height: 28px;
+  }
+
+  .partner-marquee-logo--vdb {
+    height: 36px;
+  }
+
+  .partner-marquee-logo--igi,
+  .partner-marquee-logo--gia {
+    height: 40px;
+  }
+}

@@ -59,7 +59,7 @@ export function getEffectiveMailerConfig() {
     DEFAULT_SALES_EMAIL
   ).trim()
   const smtpSecureEnv = dynamicMailerConfig.smtpSecure ?? process.env.SMTP_SECURE
-  const smtpSecure = smtpSecureEnv != null ? String(smtpSecureEnv) === 'true' : smtpPort === 465
+  const smtpSecure = smtpPort === 465 ? true : (smtpSecureEnv != null ? String(smtpSecureEnv) === 'true' : false)
 
   let activeProvider = 'none'
   if (providerPref === 'resend' && resendApiKey) activeProvider = 'resend'
@@ -245,6 +245,10 @@ function sendViaSmtp({ smtp, from, to, replyTo, subject, text }) {
           if (!upgradedTls && (ehloCapabilities.includes('STARTTLS') || smtp.port === 587 || smtp.port === 2525)) {
             step = 15 // STARTTLS negotiation
             socket.write(`STARTTLS\r\n`)
+          } else if (ehloCapabilities.includes('PLAIN') && !ehloCapabilities.includes('LOGIN')) {
+            step = 4
+            const plainToken = Buffer.from(`\0${smtp.user}\0${smtp.pass}`).toString('base64')
+            socket.write(`AUTH PLAIN ${plainToken}\r\n`)
           } else {
             step = 2
             socket.write(`AUTH LOGIN\r\n`)
