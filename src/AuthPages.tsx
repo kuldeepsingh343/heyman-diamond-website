@@ -760,7 +760,9 @@ export default function AuthPages({
   const [captchaToken, setCaptchaToken] = useState('')
   const recaptchaContainerRef = useRef<HTMLDivElement>(null)
   const recaptchaWidgetIdRef = useRef<number | null>(null)
-  const recaptchaSiteKey = ((import.meta.env.VITE_RECAPTCHA_SITE_KEY as string) || '').trim()
+  const [recaptchaSiteKey, setRecaptchaSiteKey] = useState<string>(() =>
+    ((import.meta.env.VITE_RECAPTCHA_SITE_KEY as string) || '').trim()
+  )
 
   // ── async / UX state ────────────────────────────────────────────────────
   const [status, setStatus] = useState<{ text: string; kind: 'info' | 'error' | 'success' }>(getInitialStatus)
@@ -3088,15 +3090,45 @@ export default function AuthPages({
     }
   }, [user, effectiveTab])
 
+  // ── Google reCAPTCHA v2 Runtime Config Fallback ───────────────────────────
+  useEffect(() => {
+    if (user || recaptchaSiteKey) return
+    let active = true
+    fetch('/api/auth/config')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!active || !data) return
+        const key = typeof data.recaptchaSiteKey === 'string' ? data.recaptchaSiteKey.trim() : ''
+        if (key) setRecaptchaSiteKey(key)
+      })
+      .catch(() => {
+        // ignore network error; backend enforces CAPTCHA if configured
+      })
+    return () => {
+      active = false
+    }
+  }, [user, recaptchaSiteKey])
+
   // ── Google reCAPTCHA v2 Lifecycle ─────────────────────────────────────────
   useEffect(() => {
     if (user || !recaptchaSiteKey) return
 
     let active = true
+    let timer: ReturnType<typeof setInterval> | null = null
+    let stopTimer: ReturnType<typeof setTimeout> | null = null
+
+    const getGrecaptcha = () =>
+      (window as unknown as {
+        grecaptcha?: {
+          ready?: (cb: () => void) => void
+          render?: (el: HTMLElement, opts: unknown) => number
+          reset?: (id: number) => void
+        }
+      }).grecaptcha
 
     const tryRender = () => {
-      if (!active || !recaptchaContainerRef.current) return
-      const grecaptcha = (window as unknown as { grecaptcha?: { render: (el: HTMLElement, opts: unknown) => number; reset: (id: number) => void } }).grecaptcha
+      if (!active || !recaptchaContainerRef.current) return false
+      const grecaptcha = getGrecaptcha()
       if (grecaptcha && typeof grecaptcha.render === 'function') {
         if (recaptchaContainerRef.current.children.length === 0) {
           try {
@@ -3116,20 +3148,47 @@ export default function AuthPages({
             // Container already has widget rendered or DOM unavailable
           }
         }
+        return true
       }
+      return false
     }
 
-    const timer = setInterval(() => {
-      const grecaptcha = (window as unknown as { grecaptcha?: { render: (el: HTMLElement, opts: unknown) => number } }).grecaptcha
-      if (grecaptcha && typeof grecaptcha.render === 'function') {
-        clearInterval(timer)
-        tryRender()
+    const attemptMount = () => {
+      if (!active) return true
+      const grecaptcha = getGrecaptcha()
+      if (!grecaptcha) return false
+      if (typeof grecaptcha.render === 'function') {
+        return tryRender()
       }
-    }, 100)
+      if (typeof grecaptcha.ready === 'function') {
+        grecaptcha.ready(() => {
+          tryRender()
+        })
+        return true
+      }
+      return false
+    }
+
+    if (!attemptMount()) {
+      timer = setInterval(() => {
+        if (attemptMount() && timer) {
+          clearInterval(timer)
+          timer = null
+        }
+      }, 100)
+
+      stopTimer = setTimeout(() => {
+        if (timer) {
+          clearInterval(timer)
+          timer = null
+        }
+      }, 15000)
+    }
 
     return () => {
       active = false
-      clearInterval(timer)
+      if (timer) clearInterval(timer)
+      if (stopTimer) clearTimeout(stopTimer)
     }
   }, [user, signup, mode, recaptchaSiteKey])
 
@@ -3164,7 +3223,7 @@ export default function AuthPages({
       return 'Password must be at least 8 characters long.'
     if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password))
       return 'Password must contain uppercase letters, lowercase letters, and numbers.'
-    if (!captchaToken)
+    if (recaptchaSiteKey && !captchaToken)
       return 'Please verify that you are human by checking the CAPTCHA box.'
     return null
   }

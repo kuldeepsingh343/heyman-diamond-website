@@ -190,6 +190,18 @@ export async function verifyRecaptchaToken(token, ip) {
   }
 }
 
+/**
+ * Exposes non-secret public authentication configuration to the frontend at runtime.
+ * Never returns RECAPTCHA_SECRET_KEY or any private server credentials.
+ */
+export function handleGetAuthConfig(_req, res) {
+  const recaptchaSiteKey = (process.env.VITE_RECAPTCHA_SITE_KEY || process.env.RECAPTCHA_SITE_KEY || '').trim()
+  return json(res, 200, {
+    recaptchaEnabled: Boolean(recaptchaSiteKey),
+    recaptchaSiteKey,
+  })
+}
+
 // ── Role & Permissions Architecture ─────────────────────────────────────────
 export const ROLE_TITLES = {
   super_admin: 'Super Administrator',

@@ -24,6 +24,7 @@ import {
 } from './services/shared.mjs'
 
 import {
+  handleGetAuthConfig,
   handleSignup,
   handleResendConfirmation,
   handleSignin,
@@ -151,6 +152,9 @@ const server = createServer(async (req, res) => {
     }
 
     // ── Authentication Service ───────────────────────────────────────────────
+    if (req.method === 'GET' && url.pathname === '/api/auth/config') {
+      return handleGetAuthConfig(req, res)
+    }
     if (req.method === 'POST' && url.pathname === '/api/auth/signup') {
       return await handleSignup(req, res)
     }
