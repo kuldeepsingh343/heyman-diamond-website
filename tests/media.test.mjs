@@ -12,7 +12,7 @@ import {
   getMemoryMediaStore,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
-} from '../server/services/media.mjs'
+} from '../backend/services/media.mjs'
 
 function createMockRes() {
   const res = {
@@ -275,7 +275,7 @@ test('Feature 3: Media Upload Confirm, Reorder, Set Primary and Delete Lifecycle
 })
 
 test('Feature 3: Content-Security-Policy includes frame-src for 360 viewer iframes', async () => {
-  const { CSP_HEADER } = await import('../server/services/shared.mjs')
+  const { CSP_HEADER } = await import('../backend/services/shared.mjs')
   assert.match(CSP_HEADER, /frame-src 'self' https: blob:/, 'CSP must allow frame-src for 360 viewer iframes')
   assert.match(CSP_HEADER, /img-src 'self' data: blob: https:/, 'CSP must allow img-src https: for CDN images')
 })
@@ -286,7 +286,7 @@ test('Feature 3: Diamond Media Resolver strictly avoids false diamond stock phot
     isDirectVideoFile,
     isInteractiveVideoViewer,
     DIAMOND_PLACEHOLDER_SVG,
-  } = await import('../src/diamondUtils.ts')
+  } = await import('../frontend/src/diamondUtils.ts')
 
   // 1. Diamonds with no image URL return the neutral placeholder SVG (never stock photos)
   const noImageStones = [

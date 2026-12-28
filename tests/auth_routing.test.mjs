@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { isOriginAllowed, getCorsHeaders, getAuthRedirectUrl } from '../server/index.mjs'
-import { resolveAuthRoute, normalizeHashFragment, parseAuthStatusFromHash } from '../src/routeUtils.ts'
+import { isOriginAllowed, getCorsHeaders, getAuthRedirectUrl } from '../backend/index.mjs'
+import { resolveAuthRoute, normalizeHashFragment, parseAuthStatusFromHash } from '../frontend/src/routeUtils.ts'
 
 test('Frontend Hash Route Resolution', async t => {
   await t.test('resolves standard navigation routes', () => {
@@ -194,11 +194,11 @@ test('Dynamic Auth Redirect URL Generation', async t => {
 })
 
 test('Panel Default Landing Tab — always defaults to overview for all roles', () => {
-  const authPages = fs.readFileSync(path.resolve(process.cwd(), 'src/AuthPages.tsx'), 'utf8')
+  const authPages = fs.readFileSync(path.resolve(process.cwd(), 'frontend/src/AuthPages.tsx'), 'utf8')
   assert.doesNotMatch(authPages, /mode === 'admin'\s*\?\s*'tools'\s*:\s*'overview'/)
   assert.match(authPages, /const \[activeTab, setActiveTab\] = useState<AccountTab>\([\s\S]*?return 'overview'\s*\}\)/)
 
-  const app = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8')
+  const app = fs.readFileSync(path.resolve(process.cwd(), 'frontend/src/App.tsx'), 'utf8')
   assert.match(app, /href="#admin"[\s\S]*?localStorage\.removeItem\('hmd_active_tab'\)/)
   assert.match(app, /href="#account"[\s\S]*?localStorage\.removeItem\('hmd_active_tab'\)/)
 })

@@ -9,7 +9,7 @@ import {
   handleCreateReviewReply,
   handleDeleteReview,
   handleUpdateReviewStatus,
-} from '../server/services/reviews.mjs'
+} from '../backend/services/reviews.mjs'
 
 const mockAdmin = {
   user: { id: 'admin-uuid-1', email: 'heymandiamondllc@gmail.com' },
@@ -161,8 +161,8 @@ test('Reviews Service — Status Toggle (published / hidden)', async () => {
 })
 
 test('Reviews Section — Verified account UI logic and Sign In prompt verification', () => {
-  const tsx = readFileSync(resolve(process.cwd(), 'src/ReviewsSection.tsx'), 'utf8')
-  const css = readFileSync(resolve(process.cwd(), 'src/ReviewsSection.css'), 'utf8')
+  const tsx = readFileSync(resolve(process.cwd(), 'frontend/src/ReviewsSection.tsx'), 'utf8')
+  const css = readFileSync(resolve(process.cwd(), 'frontend/src/ReviewsSection.css'), 'utf8')
 
   // When logged in: displays account badge, does not render name or email inputs
   assert.match(tsx, /isLoggedIn\s*\?\s*\(/)

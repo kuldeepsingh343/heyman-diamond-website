@@ -11,7 +11,7 @@ import {
   handleUploadInventory,
   getInventoryItemBySku,
   resetMemoryInventory,
-} from '../server/services/inventory.mjs'
+} from '../backend/services/inventory.mjs'
 import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
 
 // Initialize test mock inventory once for soft delete lifecycle tests

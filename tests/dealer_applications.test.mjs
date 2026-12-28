@@ -8,12 +8,12 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'mock_service_key'
 import {
   handleSignup,
   handleGetProfile,
-} from '../server/services/auth.mjs'
+} from '../backend/services/auth.mjs'
 
 import {
   handleGetDealerApplications,
   handleUpdateDealerApplication,
-} from '../server/services/admin.mjs'
+} from '../backend/services/admin.mjs'
 
 function createMockRes() {
   const res = {

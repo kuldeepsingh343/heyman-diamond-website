@@ -12,7 +12,7 @@ import {
   handleSignup,
   handleSignin,
   handleGetProfile,
-} from '../server/services/auth.mjs'
+} from '../backend/services/auth.mjs'
 
 import {
   handleGetStaffUsers,
@@ -20,11 +20,11 @@ import {
   handleUpdateStaffUser,
   handleDeleteStaffUser,
   handleGetDealerApplications,
-} from '../server/services/admin.mjs'
+} from '../backend/services/admin.mjs'
 
 import {
   handleUploadInventory,
-} from '../server/services/inventory.mjs'
+} from '../backend/services/inventory.mjs'
 
 function createMockRes() {
   const res = {

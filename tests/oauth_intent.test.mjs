@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { handleOAuth, handleOAuthCallback } from '../server/services/auth.mjs'
-import { parseAuthStatusFromHash, normalizeHashFragment, resolveAuthRoute } from '../src/routeUtils.ts'
+import { handleOAuth, handleOAuthCallback } from '../backend/services/auth.mjs'
+import { parseAuthStatusFromHash, normalizeHashFragment, resolveAuthRoute } from '../frontend/src/routeUtils.ts'
 
 // Ensure Supabase mocks are enabled for offline tests
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'http://localhost:54321'

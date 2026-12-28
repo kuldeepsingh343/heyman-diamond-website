@@ -1,8 +1,19 @@
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+const rootDir = fileURLToPath(new URL('.', import.meta.url))
+
 // https://vite.dev/config/
 export default defineConfig({
+  root: resolve(rootDir, 'frontend'),
+  envDir: rootDir,
+  publicDir: resolve(rootDir, 'frontend', 'public'),
+  build: {
+    outDir: resolve(rootDir, 'dist'),
+    emptyOutDir: true,
+  },
   plugins: [react()],
   server: {
     allowedHosts: true,

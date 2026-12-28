@@ -7,7 +7,7 @@ import {
   handleUpdateQuoteStatus,
   formatOrderEmailBody,
   resetMemoryQuotes,
-} from '../server/services/quotes.mjs'
+} from '../backend/services/quotes.mjs'
 
 function createMockRes() {
   const res = {

@@ -488,8 +488,9 @@ const server = createServer(async (req, res) => {
         try {
           file = await readFile(assetPath)
         } catch (err) {
-          const publicFallback = resolve(process.cwd(), 'public', `.${requestedPath}`)
-          if (publicFallback.startsWith(resolve(process.cwd(), 'public') + sep)) {
+          const publicDir = resolve(process.cwd(), 'frontend', 'public')
+          const publicFallback = resolve(publicDir, `.${requestedPath}`)
+          if (publicFallback.startsWith(publicDir + sep)) {
             file = await readFile(publicFallback)
             assetPath = publicFallback
           } else {

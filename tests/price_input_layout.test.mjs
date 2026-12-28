@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 describe('Price Input Layout & CSS Alignment Verification', () => {
-  const cssPath = resolve(process.cwd(), 'src/AuthPages.css');
-  const tsxPath = resolve(process.cwd(), 'src/AuthPages.tsx');
+  const cssPath = resolve(process.cwd(), 'frontend/src/AuthPages.css');
+  const tsxPath = resolve(process.cwd(), 'frontend/src/AuthPages.tsx');
   const css = readFileSync(cssPath, 'utf8');
   const tsx = readFileSync(tsxPath, 'utf8');
 

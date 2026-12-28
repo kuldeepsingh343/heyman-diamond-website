@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isOriginAllowed, getCorsHeaders, getAuthRedirectUrl } from '../server/index.mjs'
-import { resolveAuthRoute, normalizeHashFragment } from '../src/routeUtils.ts'
+import { isOriginAllowed, getCorsHeaders, getAuthRedirectUrl } from '../backend/index.mjs'
+import { resolveAuthRoute, normalizeHashFragment } from '../frontend/src/routeUtils.ts'
 
 // Create mock browser window environment for testing
 function createMockWindow(initialHash = '', pathname = '/') {

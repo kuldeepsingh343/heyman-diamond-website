@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "start:api": "node server/index.mjs",
+    "start:api": "node backend/index.mjs",
     "test": "node --test"
   },
   "dependencies": {

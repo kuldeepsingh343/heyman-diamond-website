@@ -2,18 +2,18 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { sanitizeAdminDiamonds } from '../src/inventoryUtils.ts';
+import { sanitizeAdminDiamonds } from '../frontend/src/inventoryUtils.ts';
 import {
   computeAudiencePricingDraft,
   validateRowDiscount,
-} from '../src/discountHelpers.ts';
+} from '../frontend/src/discountHelpers.ts';
 import {
   handleGetAdminDiamonds,
   handleUpdateAdminDiamond,
   resetMemoryInventory,
-} from '../server/services/inventory.mjs';
+} from '../backend/services/inventory.mjs';
 import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs';
-import { computeDiscount } from '../server/services/pricing.mjs';
+import { computeDiscount } from '../backend/services/pricing.mjs';
 
 function createMockRes() {
   const res = {
@@ -51,8 +51,8 @@ function createMockReq(headers = {}, body = null) {
 }
 
 describe('Discount Row Independence & Actions Single Line Verification', () => {
-  const cssPath = resolve(process.cwd(), 'src/AuthPages.css');
-  const tsxPath = resolve(process.cwd(), 'src/AuthPages.tsx');
+  const cssPath = resolve(process.cwd(), 'frontend/src/AuthPages.css');
+  const tsxPath = resolve(process.cwd(), 'frontend/src/AuthPages.tsx');
   const css = readFileSync(cssPath, 'utf8');
   const tsx = readFileSync(tsxPath, 'utf8');
 

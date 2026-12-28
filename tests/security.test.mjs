@@ -11,42 +11,42 @@ import {
   handleSignin,
   handleSignup,
   handleForgotPassword,
-} from '../server/services/auth.mjs'
+} from '../backend/services/auth.mjs'
 
 import {
   handleCreateInquiry,
   handleUpdateQuoteStatus,
-} from '../server/services/quotes.mjs'
+} from '../backend/services/quotes.mjs'
 
 import {
   handleFlomizStatus,
   cleanFlomizBaseUrl,
   isAllowedFlomizUrl,
   handleUpdateAdminDiamond,
-} from '../server/services/inventory.mjs'
+} from '../backend/services/inventory.mjs'
 
 import {
   handleUpdateDealerApplication,
   handleUpdateStaffUser,
   handleDeleteStaffUser,
-} from '../server/services/admin.mjs'
+} from '../backend/services/admin.mjs'
 
 import {
   handleUpdateReviewStatus,
   handleDeleteReview,
-} from '../server/services/reviews.mjs'
+} from '../backend/services/reviews.mjs'
 
 import {
   sanitizeLink,
   handleUpdatePromotion,
   handleDeletePromotion,
-} from '../server/services/promotions.mjs'
+} from '../backend/services/promotions.mjs'
 
 import {
   SECURITY_HEADERS,
   CSP_HEADER,
   getClientIp,
-} from '../server/services/shared.mjs'
+} from '../backend/services/shared.mjs'
 
 // Mock globalThis.fetch for auth endpoints
 const originalFetch = globalThis.fetch

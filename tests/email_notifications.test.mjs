@@ -12,7 +12,7 @@ import {
   handleGetEmailConfigStatus,
   handleSaveEmailConfig,
   handleTestEmailConfig,
-} from '../server/services/mailer.mjs'
+} from '../backend/services/mailer.mjs'
 
 import {
   handleCreateQuote,
@@ -21,12 +21,12 @@ import {
   handleGetAdminInquiries,
   resetMemoryQuotes,
   resetMemoryInquiries,
-} from '../server/services/quotes.mjs'
+} from '../backend/services/quotes.mjs'
 
 import {
   handleCreateReview,
   handleGetAdminReviews,
-} from '../server/services/reviews.mjs'
+} from '../backend/services/reviews.mjs'
 
 function createMockReq(headers = {}, body = null) {
   async function* generator() {

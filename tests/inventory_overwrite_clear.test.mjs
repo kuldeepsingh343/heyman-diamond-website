@@ -5,7 +5,7 @@ import {
   handleGetCatalog,
   getInventoryItemBySku,
   resetMemoryInventory,
-} from '../server/services/inventory.mjs'
+} from '../backend/services/inventory.mjs'
 
 const admin = {
   user: { id: 'admin-overwrite-test', email: 'director@heymandiamond.com' },

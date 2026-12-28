@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { verifyRecaptchaToken, handleSignup, handleSignin, handleGetAuthConfig } from '../server/services/auth.mjs'
-import { CSP_HEADER } from '../server/services/shared.mjs'
+import { verifyRecaptchaToken, handleSignup, handleSignin, handleGetAuthConfig } from '../backend/services/auth.mjs'
+import { CSP_HEADER } from '../backend/services/shared.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -109,7 +109,7 @@ test('reCAPTCHA v2 Suite — Security and Lifecycle Protocol', async (t) => {
   })
 
   await t.test('7. index.html contains the Google reCAPTCHA v2 script tag', () => {
-    const htmlPath = path.resolve('index.html')
+    const htmlPath = path.resolve('frontend/index.html')
     const html = fs.readFileSync(htmlPath, 'utf8')
     assert.ok(html.includes('https://www.google.com/recaptcha/api.js?render=explicit'), 'index.html must load reCAPTCHA API script')
     assert.ok(html.includes('id="recaptcha-script"'), 'reCAPTCHA script must have recaptcha-script id')
@@ -165,7 +165,7 @@ test('reCAPTCHA v2 Suite — Security and Lifecycle Protocol', async (t) => {
   })
 
   await t.test('9. AuthPages fetches /api/auth/config and gates client CAPTCHA validation on recaptchaSiteKey', () => {
-    const authPages = fs.readFileSync(path.resolve('src/AuthPages.tsx'), 'utf8')
+    const authPages = fs.readFileSync(path.resolve('frontend/src/AuthPages.tsx'), 'utf8')
     assert.ok(authPages.includes("fetch('/api/auth/config')"), 'AuthPages must fetch /api/auth/config as runtime fallback')
     assert.ok(authPages.includes('if (recaptchaSiteKey && !captchaToken)'), 'Client-side validation must only require captchaToken when recaptchaSiteKey is present')
   })

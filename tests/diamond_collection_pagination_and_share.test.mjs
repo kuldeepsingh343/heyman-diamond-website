@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 describe('Diamond Collection: 9-Item Pagination & Social Share Verification', () => {
-  const tsxPath = resolve(process.cwd(), 'src/DiamondCollection.tsx')
-  const cssPath = resolve(process.cwd(), 'src/DiamondCollection.css')
+  const tsxPath = resolve(process.cwd(), 'frontend/src/DiamondCollection.tsx')
+  const cssPath = resolve(process.cwd(), 'frontend/src/DiamondCollection.css')
   const tsx = readFileSync(tsxPath, 'utf8')
   const css = readFileSync(cssPath, 'utf8')
 

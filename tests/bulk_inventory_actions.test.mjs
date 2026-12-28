@@ -5,7 +5,7 @@ import path from 'node:path'
 
 process.env.FLOMIZ_API_KEY = 'test_flomiz_key'
 
-import { computeBulkInventoryPlan } from '../server/services/centsPricing.mjs'
+import { computeBulkInventoryPlan } from '../backend/services/centsPricing.mjs'
 import {
   handleGetCatalog,
   handleGetAdminDiamonds,
@@ -18,7 +18,7 @@ import {
   handleSyncFlomizToStaging,
   getInventoryItemBySku,
   resetMemoryInventory,
-} from '../server/services/inventory.mjs'
+} from '../backend/services/inventory.mjs'
 import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
 
 function createMockRes() {
@@ -1028,8 +1028,8 @@ test('Static Verification — SQL Migration Security & Old Batch-Delete Removal'
     path.join(root, 'supabase/migrations/20261129000000_bulk_inventory_transactions_and_sync_lock.sql'),
     'utf8'
   )
-  const serverJs = fs.readFileSync(path.join(root, 'server/index.mjs'), 'utf8')
-  const authTsx = fs.readFileSync(path.join(root, 'src/AuthPages.tsx'), 'utf8')
+  const serverJs = fs.readFileSync(path.join(root, 'backend/index.mjs'), 'utf8')
+  const authTsx = fs.readFileSync(path.join(root, 'frontend/src/AuthPages.tsx'), 'utf8')
 
   assert.match(sql, /set search_path = ''/)
   assert.match(sql, /public\.diamonds_inventory/)

@@ -16,9 +16,9 @@ import {
   handleUpdateAdminDiamond,
   getInventoryItemBySku,
   resetMemoryInventory,
-} from '../server/services/inventory.mjs'
+} from '../backend/services/inventory.mjs'
 import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
-import { handleRefreshToken } from '../server/services/auth.mjs'
+import { handleRefreshToken } from '../backend/services/auth.mjs'
 
 test('Inventory Service — CSV and TSV Parsing', () => {
   const standardCsv = 'SKU,Shape,Carat\nHMD-1,Round,1.5\nHMD-2,Oval,2.0'

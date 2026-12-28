@@ -10,7 +10,7 @@ import {
   handleUpdateInquiryStatus,
   handleGetUserInquiries,
   resetMemoryInquiries,
-} from '../server/services/quotes.mjs'
+} from '../backend/services/quotes.mjs'
 
 function createMockReq(headers = {}, body = null) {
   async function* generator() {

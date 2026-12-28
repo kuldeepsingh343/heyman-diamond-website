@@ -7,7 +7,7 @@ const origin = 'http://localhost:5173'
 let server
 
 test('API smoke checks', async t => {
-  server = spawn(process.execPath, ['server/index.mjs'], {
+  server = spawn(process.execPath, ['backend/index.mjs'], {
     env: {
       ...process.env,
       PORT: String(port),

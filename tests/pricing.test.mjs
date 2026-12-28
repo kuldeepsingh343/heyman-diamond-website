@@ -8,14 +8,14 @@ import {
   roundPercent,
   computeDiscount,
   processDiamondPricingUpdates,
-} from '../server/services/pricing.mjs'
+} from '../backend/services/pricing.mjs'
 
 import {
   handleUpdateAdminDiamond,
   handleGetCatalog,
   getEffectiveDiamondPrice,
   resetMemoryInventory,
-} from '../server/services/inventory.mjs'
+} from '../backend/services/inventory.mjs'
 import { TEST_MOCK_DIAMONDS } from './fixtures/mockDiamonds.mjs'
 
 // Ensure clean test mock inventory before pricing tests run
@@ -23,7 +23,7 @@ resetMemoryInventory(TEST_MOCK_DIAMONDS)
 
 import {
   handleCreateQuote,
-} from '../server/services/quotes.mjs'
+} from '../backend/services/quotes.mjs'
 
 function createMockRes() {
   const res = {

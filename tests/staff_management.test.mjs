@@ -10,7 +10,7 @@ import {
   handleCreateStaffUser,
   handleUpdateStaffUser,
   handleDeleteStaffUser,
-} from '../server/services/admin.mjs'
+} from '../backend/services/admin.mjs'
 
 function createMockRes() {
   const res = {

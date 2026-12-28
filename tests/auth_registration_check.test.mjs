@@ -4,7 +4,7 @@ import {
   handleCheckRegistered,
   handleGetProfile,
   handleOAuthCallback,
-} from '../server/services/auth.mjs'
+} from '../backend/services/auth.mjs'
 
 test('Auth Registration Check — handleCheckRegistered validates registration status', async t => {
   await t.test('rejects missing or invalid email', async () => {

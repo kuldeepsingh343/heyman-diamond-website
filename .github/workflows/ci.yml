@@ -16,4 +16,4 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
-      - run: node --check server/index.mjs
+      - run: node --check backend/index.mjs
